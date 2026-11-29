@@ -13,6 +13,10 @@ nicht (siehe Gesprächsverlauf). Deshalb wird das Klingelsignal per Hardware abg
 | 3 | `BUS` | 2-Draht-SCS-BUS (hier hängen blau/schwarz) | Foto + Handbuch |
 | 4 | `1` `2` | Zusatzversorgung 27 V DC (unbelegt) | Handbuch |
 
+Im Verteiler sitzt das BUS-Netzteil BTicino 346050 (BUS 27 V DC, Ausgang 2-1: 28,5 V DC, 1,2 A).
+Es versorgt die Anlage über den BUS. Zu Block 4 an der Innenstelle führen keine Adern,
+die Innenstelle wird also über den BUS versorgt.
+
 Jumper: `JMP` in J1/J2. Laut BTicino-Unterlagen heißt J1 gesteckt „Zusatzversorgung
 deaktiviert“. Das passt zur Anzeige „Stromversorgung: Deaktiviert“.
 Konfigurator `1` steckt in N, das passt zur Anzeige N=01, P=00, M=00.
