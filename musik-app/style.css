@@ -553,3 +553,12 @@ main {
   .shelf-arrow .ico { width: 28px; height: 28px; }
 }
 #autoplayBtn.active { color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+
+/* Ersatz-Cover ohne Bild */
+.gen-cover { position: relative; color: #fff; overflow: hidden; display: flex !important; flex-direction: column; align-items: flex-start; justify-content: space-between; padding: 10%; text-align: left; }
+.gen-cover .ico { width: 26%; height: auto; aspect-ratio: 1; opacity: .9; filter: drop-shadow(0 1px 3px rgba(0,0,0,.25)); }
+.gen-cover .gen-name { font-weight: 800; line-height: 1.15; font-size: clamp(12px, 1.6vw, 22px); text-shadow: 0 1px 4px rgba(0,0,0,.3); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.hero-art.gen-cover .gen-name { font-size: clamp(18px, 2.4vw, 30px); }
+.detail-art.gen-cover .gen-name { font-size: 20px; }
+.detail-art.gen-cover.round, .card.round .gen-cover { align-items: center; justify-content: center; text-align: center; }
+.card.round .gen-cover .ico, .detail-art.round .ico { display: none; }

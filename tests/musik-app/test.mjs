@@ -238,6 +238,9 @@ await test('Startseite mit Empfehlungen direkt von Music Assistant', async () =>
   const src = await page.getAttribute('#maTop .hero:has-text("Energie") img', 'src');
   assert.match(src, /\/api\/hassio_ingress\/TESTINGRESSTOKEN\/imageproxy\/px901\?size=256$/, 'Bilder über Home Assistant');
   await page.waitForFunction(() => document.querySelector('#maTop .hero:nth-child(2) img')?.naturalWidth > 0);
+  // Eintrag ohne Bild bekommt ein farbiges Ersatz-Cover mit Namen
+  await page.waitForSelector('#maTop .hero:has-text("Patrics Sender") .gen-cover');
+  assert.equal(await page.textContent('#maTop .hero:has-text("Patrics Sender") .gen-name'), 'Patrics Sender');
   await shot(page, 'desktop-empfehlungen');
   await page.click('#maLib .card:has-text("50ft Queenie") .card-hit');
   const c = await waitCall(page, (x) => x.service === 'play_media' && x.data.media_id === 'library://track/18335');

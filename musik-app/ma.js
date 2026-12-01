@@ -101,9 +101,11 @@ export class MusicAssistantApi extends EventTarget {
   /** Adresse eines Bildes aus den Angaben von Music Assistant. Erlaubte Größen: 80, 160, 256, 512, 1024. */
   imageUrl(image, size = 256) {
     if (!image) return null;
-    if (image.remotely_accessible && /^https?:/i.test(image.path || '')) return image.path;
+    if (typeof image === 'string') return /^https?:/i.test(image) ? this.rewriteProxyUrl(image, size) : null;
+    const web = /^https?:/i.test(image.path || '') ? image.path : null;
+    if (image.remotely_accessible && web) return web;
     if (image.proxy_id && this.base) return `${this.base}/imageproxy/${image.proxy_id}?size=${size}`;
-    return null;
+    return web ? this.rewriteProxyUrl(web, size) : null;
   }
 
   /** Heimnetz-Adresse eines Bildes (http://…:8095/imageproxy/<id>) auf den Weg über Home Assistant umbiegen. */

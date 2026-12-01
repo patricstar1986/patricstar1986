@@ -2,12 +2,12 @@
 import {
   AuthError, loadAuth, saveAuth, normalizeUrl, servedByHomeAssistant, startLogin,
   finishLoginFromUrl, logout, HAConnection, F, supports, currentPosition, formatTime,
-} from './ha.js?v=2.3.1';
-import { LocalPlayer, defaultDeviceName } from './local.js?v=2.3.1';
-import { Ingress } from './ingress.js?v=2.3.1';
-import { MusicAssistantApi } from './ma.js?v=2.3.1';
+} from './ha.js?v=2.3.2';
+import { LocalPlayer, defaultDeviceName } from './local.js?v=2.3.2';
+import { Ingress } from './ingress.js?v=2.3.2';
+import { MusicAssistantApi } from './ma.js?v=2.3.2';
 
-const APP_VERSION = '2.3.1';
+const APP_VERSION = '2.3.2';
 const PAGE = 50;
 const SETTINGS_KEY = 'musikapp.settings';
 const GROUPING = 524288; // MediaPlayerEntityFeature.GROUPING
@@ -691,8 +691,22 @@ function playerPicture(st) {
   const a = st?.attributes || {};
   return absUrl(a.entity_picture_local || a.entity_picture);
 }
-function artNode(url, type, cls) {
-  const ph = () => el('div', { class: cls }, icon(TYPE_ICON[type] || 'note'));
+// Farbige Ersatz-Cover, wenn ein Eintrag kein Bild hat oder es nicht lädt (wie bei Sendern in Musik-Apps)
+const COVER_COLORS = [['#ff5f6d', '#ffc371'], ['#7f5af0', '#2cb1bc'], ['#f72585', '#7209b7'], ['#00c2ff', '#3a47d5'],
+  ['#2fb344', '#0b7285'], ['#ff7a18', '#af002d'], ['#c471ed', '#f64f59'], ['#11998e', '#38ef7d'], ['#fc5c7d', '#6a82fb'], ['#e96443', '#904e95']];
+function coverColors(name) {
+  let h = 0;
+  for (const ch of String(name || '')) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+  return COVER_COLORS[h % COVER_COLORS.length];
+}
+
+function artNode(url, type, cls, name = '') {
+  const ph = () => {
+    if (!name) return el('div', { class: cls }, icon(TYPE_ICON[type] || 'note'));
+    const [c1, c2] = coverColors(name);
+    return el('div', { class: cls + ' gen-cover', style: `background: linear-gradient(135deg, ${c1}, ${c2})` },
+      icon(TYPE_ICON[type] || 'note'), el('span', { class: 'gen-name' }, name));
+  };
   if (!url) return ph();
   const img = el('img', { class: cls, src: url, alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' });
   img.addEventListener('error', () => img.replaceWith(ph()), { once: true });
@@ -1096,7 +1110,7 @@ function cardNode(item) {
   const round = item.media_type === 'artist';
   return el('div', { class: 'card' + (round ? ' round' : '') },
     el('button', { class: 'card-hit', onclick: () => onItemClick(item) },
-      artNode(item.image, item.media_type, 'card-art'),
+      artNode(item.image, item.media_type, 'card-art', item.name),
       el('span', { class: 'card-name' }, item.name),
       item.subtitle ? el('span', { class: 'card-sub' }, item.subtitle) : null,
     ),
@@ -1144,7 +1158,7 @@ function heroNode(item) {
   return el('button', { class: 'hero', onclick: () => onItemClick(item) },
     el('span', { class: 'hero-over' }, TYPE_LABEL[item.media_type] || ''),
     el('span', { class: 'hero-title' }, item.name),
-    artNode(item.image, item.media_type, 'hero-art'),
+    artNode(item.image, item.media_type, 'hero-art', item.name),
   );
 }
 
@@ -1523,7 +1537,7 @@ async function renderDetail() {
   if (item.kind === 'genre') { renderGenre(item); return; }
   const browseEntity = [currentPlayer(), ...S.players].find((p) => p && p.state !== 'unavailable')?.entity_id;
   const head = el('div', { class: 'detail-head' },
-    artNode(item.image, item.media_type, 'detail-art' + (item.media_type === 'artist' ? ' round' : '')),
+    artNode(item.image, item.media_type, 'detail-art' + (item.media_type === 'artist' ? ' round' : ''), item.name),
     el('div', { class: 'detail-meta' },
       el('span', { class: 'detail-type' }, TYPE_LABEL[item.media_type] || ''),
       el('h2', { class: 'detail-title' }, item.name),
@@ -1551,7 +1565,7 @@ async function renderDetail() {
     });
     if (S.stack.length !== depth || S.stack[depth - 1] !== item) return;
     if (!item.image && r.thumbnail) {
-      head.firstElementChild.replaceWith(artNode(absUrl(r.thumbnail), item.media_type, 'detail-art' + (item.media_type === 'artist' ? ' round' : '')));
+      head.firstElementChild.replaceWith(artNode(absUrl(r.thumbnail), item.media_type, 'detail-art' + (item.media_type === 'artist' ? ' round' : ''), item.name));
     }
     const children = (r.children || []).map(fromBrowse);
     if (!children.length) { content.replaceChildren(el('p', { class: 'empty' }, 'Keine Inhalte.')); return; }
