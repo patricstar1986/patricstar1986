@@ -2,12 +2,12 @@
 import {
   AuthError, loadAuth, saveAuth, normalizeUrl, servedByHomeAssistant, startLogin,
   finishLoginFromUrl, logout, HAConnection, F, supports, currentPosition, formatTime,
-} from './ha.js?v=2.3.2';
-import { LocalPlayer, defaultDeviceName } from './local.js?v=2.3.2';
-import { Ingress } from './ingress.js?v=2.3.2';
-import { MusicAssistantApi } from './ma.js?v=2.3.2';
+} from './ha.js?v=2.3.3';
+import { LocalPlayer, defaultDeviceName } from './local.js?v=2.3.3';
+import { Ingress } from './ingress.js?v=2.3.3';
+import { MusicAssistantApi } from './ma.js?v=2.3.3';
 
-const APP_VERSION = '2.3.2';
+const APP_VERSION = '2.3.3';
 const PAGE = 50;
 const SETTINGS_KEY = 'musikapp.settings';
 const GROUPING = 524288; // MediaPlayerEntityFeature.GROUPING

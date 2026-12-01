@@ -7,13 +7,15 @@
   <meta name="color-scheme" content="dark light">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <!-- „black“: iOS/iPadOS zeichnet die Statusleiste selbst und die App beginnt darunter.
+       („black-translucent“ legt sie über die App; auf dem iPad hat sie dann die Wiedergabeleiste verdeckt.) -->
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="apple-mobile-web-app-title" content="Musik">
   <meta name="description" content="Music Assistant über Home Assistant steuern und direkt am Gerät hören">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/icon-180.png">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=2.3.2">
+  <link rel="stylesheet" href="style.css?v=2.3.3">
   <title>Musik</title>
 </head>
 <body>
@@ -237,6 +239,6 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-  <script type="module" src="app.js?v=2.3.2"></script>
+  <script type="module" src="app.js?v=2.3.3"></script>
 </body>
 </html>
