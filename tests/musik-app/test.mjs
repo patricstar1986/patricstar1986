@@ -545,6 +545,26 @@ await test('Update: veraltete Startdatei im Zwischenspeicher lädt sich selbst n
   await old.context().close();
 });
 
+await test('iPad quer: obere Leiste und Seitenleiste bleiben unter der Statusleiste frei', async () => {
+  const pad = await newPage({ ...devices['iPad Pro 11 landscape'], colorScheme: 'dark' });
+  // Chromium kennt die Statusleiste nicht; so groß ist sie auf dem iPad in der Home-Bildschirm-App
+  await pad.addInitScript(() => document.addEventListener('DOMContentLoaded', () => document.documentElement.style.setProperty('--safe-top', '24px')));
+  await pad.goto(APP);
+  await pad.click('.token-login summary');
+  await pad.fill('#token', 'test-token');
+  await pad.click('#tokenBtn');
+  await pad.waitForSelector('#app:not([hidden])');
+  await pad.waitForSelector('#mini:not([hidden])');
+  const top = (sel) => pad.$eval(sel, (e) => e.getBoundingClientRect().top);
+  assert.ok(await top('#miniPlay') >= 24, 'Knöpfe der Wiedergabeleiste unter der Statusleiste');
+  assert.ok(await top('#miniOpen') >= 24, 'Titelanzeige unter der Statusleiste');
+  assert.ok(await top('.brand') >= 24, 'Logo der Seitenleiste unter der Statusleiste');
+  const barBottom = await pad.$eval('#mini', (e) => e.getBoundingClientRect().bottom);
+  assert.ok(await top('#pageTitle') >= barBottom, 'Seitentitel nicht von der Wiedergabeleiste verdeckt');
+  await shot(pad, 'ipad-quer');
+  await pad.context().close();
+});
+
 await test('Keine JavaScript-Fehler', async () => {
   assert.deepEqual(errors, []);
 });
