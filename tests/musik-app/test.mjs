@@ -671,6 +671,49 @@ await test('Ohne Hörverlauf: verständliche Hinweise, Stimmungen aus der Mediat
   await page.click('.tab[data-tab=home]');
 });
 
+await test('KI-Playlist: Wunsch eingeben, Titel finden, abspielen, speichern', async () => {
+  await page.click('#sideBrowse');
+  await page.waitForSelector('#browse .ai-banner');
+  await page.click('#browse .ai-banner');
+  await page.waitForSelector('#aiPrompt');
+  await page.click('.ai-examples .chip:has-text("Ruhige Musik zum Kochen")');
+  assert.equal(await page.inputValue('#aiPrompt'), 'Ruhige Musik zum Kochen, gerne italienisch');
+  mock.state.calls.splice(0);
+  await page.click('#aiGo');
+  await page.waitForSelector('#aiResult .track-row', { timeout: 15000 });
+  const ai = lastCall((c) => c.domain === 'ai_task' && c.service === 'generate_data');
+  assert.equal(ai.data.entity_id, 'ai_task.claude_ai_task');
+  assert.match(ai.data.instructions, /Ruhige Musik zum Kochen, gerne italienisch/);
+  assert.match(ai.data.instructions, /genau 25 Titel/);
+  assert.match(ai.data.instructions, /Lieblingskünstler: Queen/, 'Geschmack aus dem Hörverlauf');
+  assert.equal(await page.textContent('#aiResult .section-title'), 'Italienischer Kochabend');
+  assert.match(await page.textContent('#aiResult .ai-result-head'), /3 von 4 vorgeschlagenen Titeln gefunden/);
+  assert.deepEqual(await page.$$eval('#aiResult .track-row .row-name', (e) => e.map((x) => x.textContent)), ['Azzurro', 'Più bella cosa', 'La solitudine']);
+  assert.equal(await page.textContent('#aiResult .track-row:first-child .row-sub'), 'Adriano Celentano', 'Original statt Coverversion');
+  assert.match(await page.textContent('#aiResult .ai-missing summary'), /Nicht gefunden \(1\)/);
+  await shot(page, 'desktop-ki-playlist');
+  mock.state.calls.splice(0);
+  await page.click('#aiResult .play-fab');
+  const c = await waitCall(page, (x) => x.ma === 'player_queues/play_media');
+  assert.deepEqual(c.args.media, ['apple_music://track/ai0', 'apple_music://track/ai1', 'apple_music://track/ai2']);
+  await page.click('#aiResult .btn:has-text("Als Playlist speichern")');
+  assert.equal(await page.inputValue('#sheetBody input'), 'Italienischer Kochabend');
+  await page.click('#sheetBody .btn:has-text("Abbrechen")');
+
+  // Ergebnis bleibt, wenn man weggeht und wiederkommt
+  await page.click('.tab[data-tab=home]');
+  await page.click('#sideAi');
+  await page.waitForSelector('#aiResult .track-row');
+  assert.equal(await page.textContent('#aiGo'), 'Neu erstellen');
+
+  // Antwort ohne Titel: verständliche Meldung
+  mock.state.aiReply = 'Tut mir leid, dazu fällt mir nichts ein.';
+  await page.click('#aiGo');
+  await page.waitForSelector('#aiStatus:has-text("Die Antwort der KI enthielt keine Titel")');
+  mock.state.aiReply = undefined;
+  await page.click('.tab[data-tab=home]');
+});
+
 await test('Suche mit Gruppen und „Als Nächstes“', async () => {
   await page.fill('#sideSearch', 'queen');
   await page.waitForSelector('#searchResults h3:has-text("Künstler")');

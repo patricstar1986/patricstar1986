@@ -1,9 +1,9 @@
 // Service Worker: hält nur die App-Dateien für einen schnellen Start bereit.
 // Anfragen an Home Assistant (/api, /auth, Bilder) werden nie zwischengespeichert.
 // Läuft nur über https (oder localhost) – über http lässt der Browser ihn weg, die App geht trotzdem.
-const CACHE = 'musik-v12';
+const CACHE = 'musik-v13';
 const SCOPE_PATH = new URL('./', self.location).pathname;
-const FILES = ['./', 'index.html', 'style.css?v=3.1.0', 'app.js?v=3.1.0', 'ha.js?v=3.1.0', 'local.js?v=3.1.0', 'ingress.js?v=3.1.0', 'ma.js?v=3.1.0', 'vendor/qrcode.js?v=3.1.0', 'manifest.webmanifest', 'version.json', 'icons/icon.svg', 'icons/icon-192.png'];
+const FILES = ['./', 'index.html', 'style.css?v=3.2.0', 'app.js?v=3.2.0', 'ha.js?v=3.2.0', 'local.js?v=3.2.0', 'ingress.js?v=3.2.0', 'ma.js?v=3.2.0', 'vendor/qrcode.js?v=3.2.0', 'manifest.webmanifest', 'version.json', 'icons/icon.svg', 'icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).catch(() => {}).then(() => self.skipWaiting()));

@@ -8,6 +8,21 @@ Home Assistant heraus.
 Der Aufbau folgt dem, was man von Musik-Apps kennt: unten eine schwebende Leiste mit **Startseite / Radio / Mediathek / Suchen**,
 darüber der Mini-Player, und ein Tipp darauf öffnet die große Wiedergabe-Ansicht.
 
+## Neu in 3.2: KI-Playlist mit Claude
+
+Beschreibe in eigenen Worten, was du hören möchtest (z. B. „Ruhige Musik zum Kochen, gerne italienisch“).
+Claude schlägt über die KI-Aufgabe von Home Assistant (Anthropic-Integration, `ai_task`) passende Titel vor,
+die App sucht sie bei deinen Musikdiensten in Music Assistant und zeigt die gefundenen als Liste:
+abspielen, zufällig, zur Warteschlange oder als Playlist speichern. Titel, die nicht eindeutig gefunden
+werden (Titel und Künstler müssen passen), stehen unter „Nicht gefunden“.
+
+- Zu finden: am PC in der Seitenleiste („KI-Playlist“), am Handy unter „Suchen“ ganz oben und auf der
+  Startseite bei den Knöpfen oben.
+- Optional fließt dein Geschmack (Lieblingskünstler und -richtungen, Ausgeblendetes) als Hinweis ein.
+- Jede Anfrage läuft über dein Anthropic-Konto und verbraucht dort etwas Guthaben.
+- Voraussetzung: In Home Assistant ist bei der Anthropic-Integration eine „KI-Aufgabe“ eingerichtet.
+  Abspielen geht auch ohne direkten Draht zu Music Assistant, „Als Playlist speichern“ nicht.
+
 ## Neu in 3.1: Für dich gemacht
 
 - **Tageszeit-Mix** („Dein Montagabend“): wechselt je nach Tageszeit (morgens, mittags, nachmittags,
@@ -40,7 +55,7 @@ Dunkles Design mit grünem Akzent. Am PC: Seitenleiste mit deiner Bibliothek, In
 abgerundete Fläche, Wiedergabeleiste unten mit Fortschrittsbalken. Am Handy: kompakte Kacheln
 oben auf der Startseite, Mini-Player über der Leiste unten.
 
-**Die Sicherungen der vorherigen Stände (2.3.3 und 3.0.0)** und wie du zurückkommst, stehen in
+**Die Sicherungen der vorherigen Stände (2.3.3, 3.0.0 und 3.1.0)** und wie du zurückkommst, stehen in
 [`SICHERUNGEN.md`](SICHERUNGEN.md).
 
 ## Funktionen

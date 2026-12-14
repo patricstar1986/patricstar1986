@@ -2,12 +2,12 @@
 import {
   AuthError, loadAuth, saveAuth, normalizeUrl, servedByHomeAssistant, startLogin,
   finishLoginFromUrl, logout, HAConnection, F, supports, currentPosition, formatTime,
-} from './ha.js?v=3.1.0';
-import { LocalPlayer, defaultDeviceName } from './local.js?v=3.1.0';
-import { Ingress } from './ingress.js?v=3.1.0';
-import { MusicAssistantApi } from './ma.js?v=3.1.0';
+} from './ha.js?v=3.2.0';
+import { LocalPlayer, defaultDeviceName } from './local.js?v=3.2.0';
+import { Ingress } from './ingress.js?v=3.2.0';
+import { MusicAssistantApi } from './ma.js?v=3.2.0';
 
-const APP_VERSION = '3.1.0';
+const APP_VERSION = '3.2.0';
 const PAGE = 50;
 const SETTINGS_KEY = 'musikapp.settings';
 const GROUPING = 524288; // MediaPlayerEntityFeature.GROUPING
@@ -274,6 +274,8 @@ async function connect() {
     const states = await conn.send({ type: 'get_states' });
     S.states = {};
     for (const s of states) if (s.entity_id.startsWith('media_player.')) { S.states[s.entity_id] = s; noteHost(s.attributes.entity_picture); }
+    // KI-Aufgaben (z. B. Claude über Anthropic) für die KI-Playlist
+    S.aiEntities = states.filter((s) => s.entity_id.startsWith('ai_task.') && s.state !== 'unavailable').map((s) => s.entity_id);
     await loadRegistry(conn);
     S.configEntryId = S.settings.configEntryId || await findConfigEntry(conn);
     hideBanner();
@@ -1490,6 +1492,9 @@ function renderBrowse() {
   const box = $('#browse');
   if (box.childElementCount) return;
   box.append(
+    el('button', { class: 'ai-banner', onclick: () => openDetail(AI_ITEM) },
+      el('span', { class: 'ai-banner-text' }, el('strong', {}, 'KI-Playlist'), el('span', {}, 'Beschreib, was du hören möchtest – Claude stellt die Titel zusammen.')),
+      icon('forward')),
     el('h2', { class: 'shelf-title plain' }, 'Stöbern'),
     el('div', { class: 'genre-grid' }, GENRES.map((g) => el('button', {
       class: 'genre-tile', style: `background: linear-gradient(135deg, ${g.c1}, ${g.c2})`,
@@ -1590,6 +1595,7 @@ async function renderDetail() {
   if (item.kind === 'mix') { renderMix(item); return; }
   if (item.kind === 'profile') { renderProfile(item); return; }
   if (item.kind === 'review') { renderReview(item); return; }
+  if (item.kind === 'ai') { renderAi(item); return; }
   if (item.uri && ingress.possible) {
     box.replaceChildren(el('div', { class: 'more' }, el('div', { class: 'spinner', 'aria-label': 'Lädt' })));
     if (await renderDetailMa(item)) return;
@@ -1862,6 +1868,7 @@ function bindUI() {
   $('#sideProfile').addEventListener('click', () => openSpecial(PROFILE_ITEM));
   $('#sideReview').addEventListener('click', () => openSpecial(REVIEW_ITEM));
   $('#sideParty').addEventListener('click', openParty);
+  $('#sideAi').addEventListener('click', () => openSpecial(AI_ITEM));
   $('#sheetBackdrop').addEventListener('click', closeSheet);
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
@@ -2790,6 +2797,7 @@ async function loadForYou(req, box) {
   try { mixes = await getMixes(); } catch { return; }
   if (req !== S.home.req || !mixes) return;
   const quick = el('div', { class: 'chips quick-chips' },
+    el('button', { class: 'chip', onclick: () => openDetail(AI_ITEM) }, icon('playlist', 'small'), 'KI-Playlist'),
     el('button', { class: 'chip', onclick: () => openDetail(REVIEW_ITEM) }, icon('clock', 'small'), 'Dein Rückblick'),
     el('button', { class: 'chip', onclick: () => openDetail(PROFILE_ITEM) }, icon('artist', 'small'), 'Dein Geschmack'),
     el('button', { class: 'chip', onclick: openParty }, icon('broadcast', 'small'), 'Gemeinsam hören'));
@@ -3071,7 +3079,7 @@ async function openParty() {
   if (!url) { body.replaceChildren(...partyHelp(true)); return; }
   const qrBox = el('div', { class: 'party-qr', role: 'img', 'aria-label': 'QR-Code für Gäste' });
   try {
-    const { default: qrcode } = await import('./vendor/qrcode.js?v=3.1.0');
+    const { default: qrcode } = await import('./vendor/qrcode.js?v=3.2.0');
     const qr = qrcode(0, 'M');
     qr.addData(url);
     qr.make();
@@ -3095,6 +3103,278 @@ async function openParty() {
       el('a', { class: 'btn', href: url, target: '_blank', rel: 'noopener' }, icon('broadcast', 'small'), 'Party-Seite öffnen')),
     isLocalUrl(url) ? el('p', { class: 'hint' }, 'Dieser Link funktioniert nur im WLAN bei dir zu Hause. Damit Gäste ihn auch von unterwegs öffnen können, braucht Music Assistant eine externe Adresse oder den Fernzugriff (in den Einstellungen von Music Assistant).') : null,
   );
+}
+
+// ======================================================================
+// 3.2 – KI-Playlist: Claude (über die KI-Aufgaben von Home Assistant) schlägt Titel vor,
+// die App sucht sie bei den Musikdiensten von Music Assistant.
+// ======================================================================
+const AI_ITEM = { kind: 'ai', name: 'KI-Playlist' };
+const AI_EXAMPLES = [
+  'Ruhige Musik zum Kochen, gerne italienisch',
+  'Gute-Laune-Hits für eine lange Autofahrt',
+  '80er-Rock zum Aufräumen',
+  'Entspannter Jazz für einen Regentag',
+  'Deutsche Songs zum Mitsingen',
+];
+const AI_COUNTS = [15, 25, 40];
+S.ai = { prompt: '', count: 25, useTaste: true, result: null, busy: false, status: null, req: 0 };
+
+/** KI-Aufgabe in Home Assistant (bevorzugt die von Claude/Anthropic) */
+function aiEntity() {
+  const ids = S.aiEntities || [];
+  return ids.find((id) => /claude|anthropic/.test(id)) || ids[0] || null;
+}
+
+function normalizeAi(o) {
+  const list = Array.isArray(o) ? o : (o?.tracks || o?.titel || o?.songs || []);
+  return {
+    name: Array.isArray(o) ? '' : String(o?.name || o?.title || '').trim().slice(0, 80),
+    tracks: (Array.isArray(list) ? list : []).map((t) => ({
+      artist: String(t?.artist || t?.interpret || t?.kuenstler || '').trim(),
+      title: String(t?.title || t?.titel || t?.song || t?.name || '').trim(),
+    })).filter((t) => t.title),
+  };
+}
+
+/** Antwort der KI lesen: JSON (auch in ```-Blöcken), sonst Zeilen wie „Künstler – Titel“ */
+function parseAiPlaylist(data) {
+  if (data && typeof data === 'object') return normalizeAi(data);
+  const text = String(data || '').replace(/```(?:json)?/gi, '').trim();
+  for (const [a, b] of [['{', '}'], ['[', ']']]) {
+    const i = text.indexOf(a);
+    const j = text.lastIndexOf(b);
+    if (i >= 0 && j > i) {
+      try { const r = normalizeAi(JSON.parse(text.slice(i, j + 1))); if (r.tracks.length) return r; } catch { /* weiter versuchen */ }
+    }
+  }
+  const tracks = text.split('\n')
+    .map((l) => l.replace(/^\s*(\d+[.)]|[-*•])\s*/, '').trim())
+    .map((l) => /^(.+?)\s+[–—-]\s+(.+)$/.exec(l))
+    .filter(Boolean)
+    .map((m) => ({ artist: m[1].replace(/["„“”]/g, '').trim(), title: m[2].replace(/["„“”]/g, '').trim() }));
+  return { name: '', tracks };
+}
+
+function aiInstructions(prompt, count, taste) {
+  const lines = [
+    'Du stellst eine Musik-Playlist zusammen. Die Titel werden danach bei Musikdiensten wie Apple Music, Spotify oder YouTube Music gesucht.',
+    `Wunsch der Person: „${prompt}“`,
+    `Anzahl: genau ${count} Titel.`,
+  ];
+  if (taste) lines.push(taste);
+  lines.push(
+    'Regeln: Nur real existierende, veröffentlichte Songs mit dem gebräuchlichen Originaltitel und dem Hauptkünstler. Keine Titel doppelt. Höchstens drei Titel vom selben Künstler, außer der Wunsch verlangt es ausdrücklich. Eine gute Reihenfolge zum Durchhören.',
+    'Antworte ausschließlich mit JSON ohne weiteren Text, genau in diesem Format:',
+    '{"name": "kurzer, passender Name der Playlist auf Deutsch", "tracks": [{"artist": "Künstler", "title": "Songtitel"}]}',
+  );
+  return lines.join('\n');
+}
+
+/** Geschmack aus Profil und Hörverlauf als kurzer Hinweis für die KI (nur mit direktem Draht) */
+async function aiTasteHint() {
+  if (!(await maOk())) return '';
+  let raw;
+  try { raw = await tasteData(); } catch { return ''; }
+  if (!raw) return '';
+  const view = tasteView(raw);
+  const pr = profile();
+  const parts = [];
+  const artists = view.artists.slice(0, 8).map((a) => a.name);
+  const genres = view.genres.slice(0, 6).map((g) => g.name);
+  if (artists.length) parts.push(`Lieblingskünstler: ${artists.join(', ')}`);
+  if (genres.length) parts.push(`bevorzugte Musikrichtungen: ${genres.join(', ')}`);
+  const no = [...pr.hideArtists.map((a) => a.name), ...pr.hideGenres.map((g) => g.name)];
+  if (no.length) parts.push(`bitte vermeiden: ${no.join(', ')}`);
+  return parts.length ? `Geschmack der Person (nur als Orientierung, der Wunsch geht vor): ${parts.join('; ')}.` : '';
+}
+
+const normT = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '')
+  .replace(/\(.*?\)|\[.*?\]/g, '').replace(/\s-\s.*(remaster|live|edit|version|mix).*$/g, '').replace(/[^a-z0-9]/g, '');
+
+/** Einen vorgeschlagenen Titel bei den Musikdiensten suchen; nur annehmen, wenn Titel und Künstler passen */
+async function findAiTrack(s) {
+  const r = await S.conn.callService('music_assistant', 'search',
+    { config_entry_id: S.configEntryId, name: `${s.artist} ${s.title}`.trim(), media_type: ['track'], limit: 8 }, undefined, true);
+  const items = r?.response?.tracks || [];
+  const wantT = normT(s.title);
+  const wantA = normT(s.artist);
+  let best = null;
+  let bestScore = 0;
+  for (const it of items) {
+    const t = normT(it.name);
+    const as = (it.artists || []).map((a) => normT(a.name)).filter(Boolean);
+    let sc = 0;
+    if (t && t === wantT) sc += 3; else if (t && wantT && (t.includes(wantT) || wantT.includes(t))) sc += 1.5;
+    if (wantA && as.includes(wantA)) sc += 2; else if (wantA && as.some((a) => a.includes(wantA) || wantA.includes(a))) sc += 1;
+    if (sc > bestScore) { bestScore = sc; best = it; }
+  }
+  return bestScore >= (wantA ? 3.5 : 3) ? best : null;
+}
+
+const aiTrackRow = (it, i) => ({
+  uri: it.uri,
+  name: it.name + (it.version ? ` (${it.version})` : ''),
+  media_type: 'track',
+  image: absUrl(it.image),
+  artists: (it.artists || []).map((a) => a.name).filter(Boolean).join(', '),
+  album: it.album?.name || '',
+  duration: it.duration || 0,
+  position: i,
+  subtitle: itemSubtitle(it),
+});
+
+async function runAi(item) {
+  const prompt = S.ai.prompt.trim();
+  if (!prompt) { toast('Bitte zuerst beschreiben, was du hören möchtest.', true); return; }
+  const entity = aiEntity();
+  if (!entity) { toast('In Home Assistant ist keine KI-Aufgabe eingerichtet.', true); return; }
+  if (!S.configEntryId) { toast('Music Assistant wurde in Home Assistant nicht gefunden.', true); return; }
+  const req = ++S.ai.req;
+  const still = () => req === S.ai.req;
+  // Ansicht kann zwischendurch verlassen und wieder geöffnet werden: Elemente jedes Mal neu suchen
+  const setStatus = (text, busy = true) => { S.ai.status = { text, busy }; renderAiStatus(); };
+  S.ai.busy = true;
+  renderAiButton();
+  try {
+    setStatus('Claude stellt die Playlist zusammen … (das kann bis zu einer Minute dauern)');
+    const taste = S.ai.useTaste ? await aiTasteHint() : '';
+    const r = await S.conn.send({
+      type: 'call_service', domain: 'ai_task', service: 'generate_data',
+      service_data: { task_name: 'Musik-App: KI-Playlist', instructions: aiInstructions(prompt, S.ai.count, taste), entity_id: entity },
+      return_response: true,
+    }, 150_000);
+    if (!still()) return;
+    const plan = parseAiPlaylist(r?.response?.data);
+    if (!plan.tracks.length) throw new Error('Die Antwort der KI enthielt keine Titel.');
+    const wanted = plan.tracks.slice(0, S.ai.count + 5);
+    const found = new Array(wanted.length).fill(null);
+    let done = 0;
+    setStatus(`Suche die Titel bei deinen Musikdiensten … 0 von ${wanted.length}`);
+    let next = 0;
+    await Promise.all(Array.from({ length: 4 }, async () => {
+      while (next < wanted.length) {
+        const i = next++;
+        try { found[i] = await findAiTrack(wanted[i]); } catch { found[i] = null; }
+        done++;
+        if (still()) setStatus(`Suche die Titel bei deinen Musikdiensten … ${done} von ${wanted.length}`);
+      }
+    }));
+    if (!still()) return;
+    const seen = new Set();
+    const tracks = [];
+    const missing = [];
+    wanted.forEach((s, i) => {
+      const it = found[i];
+      if (it?.uri && !seen.has(it.uri)) { seen.add(it.uri); tracks.push(aiTrackRow(it, tracks.length)); } else if (!it) missing.push(s);
+    });
+    S.ai.result = { prompt, name: plan.name || prompt.slice(0, 60), tracks, missing, total: wanted.length };
+    S.ai.status = null;
+    renderAiStatus();
+    const box = $('#aiResult');
+    if (box) {
+      renderAiResult(item, box);
+      box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  } catch (e) {
+    if (still()) setStatus('Das hat nicht geklappt: ' + e.message, false);
+  } finally {
+    if (still()) { S.ai.busy = false; renderAiButton(); }
+  }
+}
+
+function renderAiStatus() {
+  const box = $('#aiStatus');
+  if (!box) return;
+  const st = S.ai.status;
+  box.hidden = !st;
+  if (st) box.replaceChildren(...(st.busy ? [el('div', { class: 'spinner small-spin', 'aria-hidden': 'true' })] : []), el('span', {}, st.text));
+}
+
+function renderAiButton() {
+  const b = $('#aiGo');
+  if (!b) return;
+  b.disabled = S.ai.busy;
+  b.lastChild.textContent = S.ai.busy ? 'Wird erstellt …' : (S.ai.result ? 'Neu erstellen' : 'Playlist erstellen');
+}
+
+function renderAiResult(item, box) {
+  const res = S.ai.result;
+  if (!res) { box.replaceChildren(); return; }
+  const uris = res.tracks.map((t) => t.uri);
+  const nodes = [
+    el('div', { class: 'ai-result-head' },
+      el('h3', { class: 'section-title' }, res.name),
+      el('span', { class: 'muted small' }, `${res.tracks.length} von ${res.total} vorgeschlagenen Titeln gefunden`)),
+  ];
+  if (res.tracks.length) {
+    nodes.push(el('div', { class: 'detail-actions ai-actions' },
+      el('button', { class: 'play-fab', 'aria-label': 'KI-Playlist abspielen', onclick: () => maPlay(uris, { option: 'replace', label: `▶ ${res.name}` }) }, icon('play')),
+      el('button', { class: 'icon-btn big-ico', 'aria-label': 'Zufällig abspielen', title: 'Zufällig', onclick: () => maPlay(uris, { option: 'replace', shuffle: true, label: `⤮ ${res.name}` }) }, icon('shuffle')),
+      el('button', { class: 'icon-btn big-ico', 'aria-label': 'Zur Warteschlange hinzufügen', title: 'Zur Warteschlange', onclick: () => maPlay(uris, { option: 'add', label: `${uris.length} Titel zur Warteschlange hinzugefügt` }) }, icon('queue')),
+      el('button', {
+        class: 'btn slim', onclick: async () => {
+          if (!(await maOk())) { toast('Playlists speichern geht nur mit direktem Draht zu Music Assistant (Admin-Konto).', true); return; }
+          saveAsPlaylist(res.name, uris);
+        },
+      }, icon('add', 'small'), 'Als Playlist speichern')));
+    const list = el('div', {}, trackTable(res.tracks, { list: uris, showAlbum: true }));
+    nodes.push(list);
+  } else {
+    nodes.push(el('p', { class: 'empty' }, 'Keiner der vorgeschlagenen Titel wurde bei deinen Musikdiensten gefunden.'));
+  }
+  if (res.missing.length) {
+    nodes.push(el('details', { class: 'ai-missing' },
+      el('summary', {}, `Nicht gefunden (${res.missing.length})`),
+      el('ul', {}, res.missing.map((m) => el('li', {}, [m.artist, m.title].filter(Boolean).join(' – '))))));
+  }
+  nodes.push(el('p', { class: 'hint' }, 'Die Vorschläge kommen von Claude. Gefunden werden nur Titel, die es bei deinen Musikdiensten gibt und deren Titel und Künstler passen.'));
+  box.replaceChildren(...nodes);
+}
+
+function renderAi(item) {
+  const box = $('#detail');
+  const entity = aiEntity();
+  const prompt = el('textarea', {
+    id: 'aiPrompt', rows: '3', maxlength: '400', placeholder: 'Was möchtest du hören? Zum Beispiel: „Sommerabend auf dem Balkon, eher akustisch“',
+    'aria-label': 'Beschreibung der Playlist', oninput: (e) => { S.ai.prompt = e.target.value; },
+  });
+  prompt.value = S.ai.prompt;
+  const count = el('select', { 'aria-label': 'Anzahl der Titel', onchange: (e) => { S.ai.count = Number(e.target.value); } },
+    AI_COUNTS.map((n) => el('option', { value: String(n) }, `${n} Titel`)));
+  count.value = String(S.ai.count);
+  const taste = el('input', { type: 'checkbox', onchange: (e) => { S.ai.useTaste = e.target.checked; } });
+  taste.checked = S.ai.useTaste;
+  const status = el('div', { id: 'aiStatus', class: 'ai-status', role: 'status', hidden: true });
+  const result = el('div', { id: 'aiResult', class: 'ai-result' });
+  const go = el('button', { id: 'aiGo', class: 'btn primary', onclick: () => runAi(item) }, icon('playlist', 'small'), el('span', {}, 'Playlist erstellen'));
+  box.replaceChildren(
+    el('div', { class: 'detail-hero ai-hero', style: '--hero: #7950f2' },
+      el('div', { class: 'detail-art gen-cover ai-cover' }, el('span', { class: 'mix-type' }, 'Mit Claude'), el('span', { class: 'gen-name' }, 'KI-Playlist')),
+      el('div', { class: 'detail-meta' },
+        el('span', { class: 'detail-type' }, 'KI-Playlist'),
+        el('h2', { class: 'detail-title' }, 'Wünsch dir was'),
+        el('span', { class: 'detail-meta-line' }, 'Beschreibe in eigenen Worten, was du hören möchtest.'))),
+    entity ? el('div', { class: 'ai-form' },
+      prompt,
+      el('div', { class: 'chips wrap ai-examples' }, AI_EXAMPLES.map((x) => el('button', {
+        class: 'chip', onclick: () => { prompt.value = x; S.ai.prompt = x; prompt.focus(); },
+      }, x))),
+      el('div', { class: 'ai-options' },
+        count,
+        ingress.possible ? el('label', { class: 'check' }, taste, 'Meinen Geschmack berücksichtigen') : null,
+        go),
+      el('p', { class: 'hint' }, `Läuft über „${entity}“ in Home Assistant, also über dein Anthropic-Konto. Jede Anfrage verbraucht dort etwas Guthaben.`),
+      status)
+      : el('div', { class: 'empty' },
+        el('p', {}, 'In Home Assistant ist keine KI-Aufgabe (ai_task) eingerichtet.'),
+        el('p', { class: 'small' }, 'Einstellungen → Geräte & Dienste → Anthropic: dort eine „KI-Aufgabe“ hinzufügen. Danach die App neu laden.')),
+    result,
+  );
+  renderAiButton();
+  renderAiStatus();
+  renderAiResult(item, result);
+  prompt.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) go.click(); });
 }
 
 // ---------- Start ----------

@@ -15,7 +15,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/icon-180.png">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=3.1.0">
+  <link rel="stylesheet" href="style.css?v=3.2.0">
   <title>Musik</title>
 </head>
 <body>
@@ -66,6 +66,7 @@
       <button class="tab" data-tab="library"><span class="ico" data-icon="library"></span><span>Mediathek</span></button>
       <button class="tab mobile-only" data-tab="search"><span class="ico" data-icon="search"></span><span>Suchen</span></button>
       <div class="side-only side-group">
+        <button class="side-item" id="sideAi"><span class="ico small" data-icon="playlist"></span><span>KI-Playlist</span></button>
         <button class="side-item" id="sideProfile"><span class="ico small" data-icon="artist"></span><span>Dein Geschmack</span></button>
         <button class="side-item" id="sideReview"><span class="ico small" data-icon="clock"></span><span>Dein Rückblick</span></button>
         <button class="side-item" id="sideParty"><span class="ico small" data-icon="broadcast"></span><span>Gemeinsam hören</span></button>
@@ -274,6 +275,6 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-  <script type="module" src="app.js?v=3.1.0"></script>
+  <script type="module" src="app.js?v=3.2.0"></script>
 </body>
 </html>

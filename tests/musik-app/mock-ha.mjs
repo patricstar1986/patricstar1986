@@ -34,6 +34,9 @@ function player(entity_id, name, state, extra = {}) {
   };
 }
 
+// Titel, die die nachgebaute KI vorschlägt (der letzte existiert bei keinem Musikdienst)
+const AI_SONGS = [['Adriano Celentano', 'Azzurro'], ['Eros Ramazzotti', 'Più bella cosa'], ['Laura Pausini', 'La solitudine'], ['Unbekannte Band', 'Gibt es nicht']];
+
 const TRACK = { title: "I'm on Your Side", artist: 'The Glorious Sons', album: 'A War on Everything', id: 'apple_music://track/1474250738', duration: 225 };
 const NEXT_TRACK = { title: 'Move Along', artist: 'The All-American Rejects', album: 'Move Along (Deluxe Edition)', id: 'apple_music://track/6790495198', duration: 238 };
 
@@ -57,6 +60,7 @@ export function createState() {
       'media_player.werkstatt_apple_tv': { entity_id: 'media_player.werkstatt_apple_tv', state: 'unavailable', attributes: { friendly_name: 'Werkstatt Apple TV', supported_features: 0 } },
       'media_player.wohnzimmer_wohnzimmer': { entity_id: 'media_player.wohnzimmer_wohnzimmer', state: 'off', attributes: { friendly_name: 'Wohnzimmer (Apple TV)', supported_features: 450487 } },
       'light.kueche': { entity_id: 'light.kueche', state: 'on', attributes: {} },
+      'ai_task.claude_ai_task': { entity_id: 'ai_task.claude_ai_task', state: 'unknown', attributes: { friendly_name: 'Claude AI Task', supported_features: 1 } },
     },
     queues: { 'media_player.ambeo_soundbar_plus_cast': { items: 18, index: 4 } },
     calls: [],
@@ -145,7 +149,24 @@ export function startMock({ port = 8123, quiet = false } = {}) {
     log('call_service', domain, service, JSON.stringify(d), JSON.stringify(target || {}));
     const id = target?.entity_id;
     const p = st.states[id];
+    if (domain === 'ai_task' && service === 'generate_data') {
+      // wie Claude: JSON im Codeblock, mit Text davor (die App muss das herauslesen)
+      const data = st.aiReply ?? `Gern! Hier ist deine Playlist:\n\`\`\`json\n${JSON.stringify({ name: 'Italienischer Kochabend',
+        tracks: AI_SONGS.map(([artist, title]) => ({ artist, title })) })}\n\`\`\``;
+      return { conversation_id: 'c1', data };
+    }
     if (domain === 'music_assistant') {
+      if (service === 'search' && Array.isArray(d.media_type) && d.media_type.length === 1 && d.media_type[0] === 'track') {
+        // Titelsuche der KI-Playlist: bekannte Titel finden, zuerst eine Coverversion als Falle
+        const hit = AI_SONGS.findIndex(([artist, title]) => d.name === `${artist} ${title}`);
+        if (hit >= 0 && !AI_SONGS[hit][0].startsWith('Unbekannt')) {
+          const [artist, title] = AI_SONGS[hit];
+          const tr = (id, a) => ({ media_type: 'track', uri: `apple_music://track/${id}`, name: title, version: '', image: img('#a3c'), favorite: false,
+            artists: [{ name: a }], album: { name: `${title} – Album` }, duration: 210 + hit });
+          return { artists: [], albums: [], tracks: [tr(`cover${hit}`, 'Karaoke Stars'), tr(`ai${hit}`, artist)], playlists: [], radio: [], audiobooks: [], podcasts: [] };
+        }
+        if (hit >= 0) return { artists: [], albums: [], tracks: [], playlists: [], radio: [], audiobooks: [], podcasts: [] };
+      }
       if (service === 'get_library') {
         let items = [...(LIB[d.media_type] || [])];
         if (d.favorite) items = items.filter((x) => x.favorite);
