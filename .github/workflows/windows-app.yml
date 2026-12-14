@@ -26,7 +26,8 @@ jobs:
         shell: pwsh
         run: |
           Push-Location tests/musik-app; npm ci --no-audit --no-fund; Pop-Location
-          Push-Location windows-app; npm ci --no-audit --no-fund; npm install --no-save --no-audit --no-fund playwright; Pop-Location
+          # Playwright fest auf eine Version, die unter Windows geprüft ist (neue Versionen können die Tests ändern)
+          Push-Location windows-app; npm ci --no-audit --no-fund; npm install --no-save --no-audit --no-fund playwright@1.65.0; Pop-Location
 
       - name: Tests (Electron gegen nachgebauten Home Assistant)
         working-directory: windows-app
