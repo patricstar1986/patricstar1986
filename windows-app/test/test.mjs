@@ -22,10 +22,18 @@ async function test(name, fn) {
   try { await fn(); passed++; console.log('  ok  ', name); }
   catch (e) { console.log('  FEHLER', name); console.log(e); process.exitCode = 1; }
 }
-const launch = () => electron.launch({
-  executablePath: require(path.join(APP_DIR, 'node_modules/electron')),
-  args: [APP_DIR, '--no-sandbox', `--user-data-dir=${userData}`],
-});
+// Start mit zweitem Versuch: Auf den Windows-Rechnern von GitHub hing ein Neustart einmal,
+// solange die vorige Instanz noch nicht ganz beendet war.
+async function launch() {
+  const opts = { executablePath: require(path.join(APP_DIR, 'node_modules/electron')), args: [APP_DIR, '--no-sandbox', `--user-data-dir=${userData}`], timeout: 60000 };
+  try {
+    return await electron.launch(opts);
+  } catch (e) {
+    console.log('        Start hing, zweiter Versuch:', e.message.split('\n')[0]);
+    await new Promise((r) => setTimeout(r, 5000));
+    return electron.launch(opts);
+  }
+}
 const waitCall = async (page, pred) => {
   for (let i = 0; i < 60; i++) { const c = [...mock.state.calls].reverse().find(pred); if (c) return c; await page.waitForTimeout(50); }
   throw new Error('Aufruf nicht gesehen');
@@ -92,11 +100,16 @@ await test('Wiedergabe-Befehle aus Windows (Menü, Medientasten, Taskleiste) ste
 
 await test('Startseite kommt immer frisch aus Home Assistant (kein Zwischenspeicher)', async () => {
   const before = mock.state.indexRequests || 0;
-  await page.evaluate(() => { document.title = 'alt'; });
-  await clickMenu(app, 0, 1); // F5
-  await page.waitForSelector('#app:not([hidden])');
-  await clickMenu(app, 0, 2); // Strg + F5
-  await page.waitForSelector('#app:not([hidden])');
+  // Erst weiter, wenn die Seite wirklich neu geladen ist (die Markierung „alt“ ist dann weg).
+  // Auf langsamen Rechnern lief der Test sonst der Seite davon.
+  const reloadWith = async (index) => {
+    await page.evaluate(() => { document.title = 'alt'; });
+    await clickMenu(app, 0, index);
+    await page.waitForFunction(() => document.title !== 'alt' && document.querySelector('#app') && !document.querySelector('#app').hidden, null, { timeout: 30000 });
+  };
+  await reloadWith(1); // F5
+  await reloadWith(2); // Strg + F5
+  for (let i = 0; i < 100 && (mock.state.indexRequests || 0) < before + 2; i++) await page.waitForTimeout(100);
   assert.ok((mock.state.indexRequests || 0) >= before + 2, `index.html neu geladen (${before} → ${mock.state.indexRequests})`);
 });
 
