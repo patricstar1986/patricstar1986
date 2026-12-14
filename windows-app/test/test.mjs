@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { startMock } from '../../tests/musik-app/mock-ha.mjs';
@@ -24,13 +25,21 @@ async function test(name, fn) {
 }
 // Start mit zweitem Versuch: Auf den Windows-Rechnern von GitHub hing ein Neustart einmal,
 // solange die vorige Instanz noch nicht ganz beendet war.
+// Unter Windows bleiben nach dem Schließen manchmal Electron-Prozesse kurz übrig. Die neue Instanz
+// sieht dann die „nur eine Instanz“-Sperre, beendet sich und hängt dabei unter dem Testwerkzeug.
+// Auf dem Test-Rechner läuft sonst kein Electron, deshalb alle übrigen Prozesse beenden.
+function killStrayElectron() {
+  if (process.platform !== 'win32') return;
+  try { execSync('taskkill /F /T /IM electron.exe', { stdio: 'ignore' }); } catch { /* keiner mehr da */ }
+}
 async function launch() {
   const opts = { executablePath: require(path.join(APP_DIR, 'node_modules/electron')), args: [APP_DIR, '--no-sandbox', `--user-data-dir=${userData}`], timeout: 60000 };
   try {
     return await electron.launch(opts);
   } catch (e) {
     console.log('        Start hing, zweiter Versuch:', e.message.split('\n')[0]);
-    await new Promise((r) => setTimeout(r, 5000));
+    killStrayElectron();
+    await new Promise((r) => setTimeout(r, 3000));
     return electron.launch(opts);
   }
 }
@@ -41,11 +50,13 @@ const waitCall = async (page, pred) => {
 // Erst weiter, wenn der Prozess wirklich beendet ist: sonst trifft der nächste Start
 // unter Windows noch auf die „nur eine Instanz“-Sperre der alten.
 async function closeApp(a) {
-  const proc = a.process();
-  const exited = proc.exitCode !== null ? Promise.resolve() : new Promise((r) => proc.once('exit', r));
-  await a.close();
+  let proc = null;
+  try { proc = a.process(); } catch { /* Start war fehlgeschlagen */ }
+  const exited = !proc || proc.exitCode !== null ? Promise.resolve() : new Promise((r) => proc.once('exit', r));
+  await a.close().catch(() => {});
   await Promise.race([exited, new Promise((r) => setTimeout(r, 10000))]);
   await new Promise((r) => setTimeout(r, 1500));
+  killStrayElectron();
 }
 const clickMenu = (app, top, index) => app.evaluate(({ Menu }, [t, i]) => Menu.getApplicationMenu().items[t].submenu.items[i].click(), [top, index]);
 
