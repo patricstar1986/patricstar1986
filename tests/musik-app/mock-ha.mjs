@@ -397,7 +397,26 @@ export function startMock({ port = 8123, quiet = false } = {}) {
     return base;
   };
 
-  const MA_GENRES = [{ item_id: '7', provider: 'library', name: 'Rock', translation_key: 'rock', media_type: 'genre' }, { item_id: '9', provider: 'library', name: 'Hip Hop', translation_key: 'hip_hop', media_type: 'genre' }];
+  const MA_GENRES = [{ item_id: '7', provider: 'library', name: 'Rock', translation_key: 'rock', media_type: 'genre' }, { item_id: '9', provider: 'library', name: 'Hip Hop', translation_key: 'hip_hop', media_type: 'genre' },
+    { item_id: '11', provider: 'library', name: 'Schlager', media_type: 'genre' }, { item_id: '12', provider: 'library', name: 'Pop', media_type: 'genre' },
+    { item_id: '13', provider: 'library', name: 'Jazz', media_type: 'genre' }, { item_id: '14', provider: 'library', name: 'Soul', media_type: 'genre' }];
+  // --- Hörverlauf (ab 3.1): meistgespielte Titel mit echten Künstler- und Album-Verweisen ---
+  const ART = { 2975: 'Queen', 4107: 'EAV', 3329: 'Silbermond', 2917: 'PJ Harvey' };
+  const histTrack = (id, name, artistId, album, albumId, played = true) => ({
+    item_id: String(id), provider: 'library', name, version: '', media_type: 'track', uri: `library://track/${id}`, duration: 200 + (id % 60),
+    last_played: played ? 1765000000 - id : 0,
+    artists: [{ item_id: String(artistId), provider: 'library', name: ART[artistId], media_type: 'artist', uri: `library://artist/${artistId}`,
+      image: { type: 'thumb', path: `/a/${artistId}.jpg`, provider: 'builtin', remotely_accessible: false, proxy_id: `pa${artistId}` } }],
+    album: { item_id: String(albumId), provider: 'library', name: album, media_type: 'album', uri: `library://album/${albumId}` },
+  });
+  const HISTORY = [
+    histTrack(601, 'Bohemian Rhapsody', 2975, 'A Night at the Opera', 31), histTrack(602, 'Ba-Ba-Banküberfall', 4107, '1000 Jahre EAV', 4356),
+    histTrack(603, "Don't Stop Me Now", 2975, 'Jazz', 32), histTrack(604, 'Symphonie', 3329, 'Verschwende deine Zeit', 33),
+    histTrack(605, 'Innuendo', 2975, 'Innuendo', 394), histTrack(606, 'Küss die Hand, schöne Frau', 4107, '1000 Jahre EAV', 4356),
+    histTrack(607, '50ft Queenie', 2917, 'Rid of Me', 2159), histTrack(608, 'Nie gehört', 3329, 'Leichtes Gepäck', 34, false),
+  ];
+  const ARTIST_GENRES = { 2975: ['7'], 4107: ['11', '12'], 3329: ['12'], 2917: ['7'] };
+  const genreTrack = (gid, i) => histTrack(Number(gid) * 100 + i, `${MA_GENRES.find((g) => g.item_id === String(gid))?.name || gid}-Titel ${i + 1}`, i % 2 ? 3329 : 2917, 'Richtungsalbum', 900 + Number(gid), false);
   const maQueueItem = (i) => ({
     queue_id: 'q', queue_item_id: `qi${i}`, name: `Künstler ${i} - Titel ${i}`, duration: 180 + i, sort_index: i,
     media_item: { item_id: String(i), provider: 'library', name: `Titel ${i}`, media_type: 'track', uri: `library://track/${i}`, artists: [{ name: `Künstler ${i}` }] },
@@ -414,6 +433,16 @@ export function startMock({ port = 8123, quiet = false } = {}) {
       const ok = (result, partial = false) => ws.send(JSON.stringify({ message_id: msg.message_id, result, ...(partial ? { partial: true } : {}) }));
       switch (msg.command) {
         case 'translations/set_locale': return ok({ locale: a.locale });
+        case 'music/tracks/library_items': return ok(st.noHistory ? HISTORY.map((t) => ({ ...t, last_played: 0 })) : HISTORY);
+        case 'music/genres/genres_for_media_item': return ok((a.media_type === 'artist' ? ARTIST_GENRES[a.media_id] || [] : []).map((id) => MA_GENRES.find((g) => g.item_id === id)));
+        case 'music/genres/media_counts': return ok(Object.fromEntries(a.genre_ids.map((id) => [id, { track: { 7: 40, 9: 0, 11: 12, 12: 30, 13: 5, 14: 8 }[id] ?? 0, album: 2 }])));
+        case 'music/genres/tracks': return ok(Array.from({ length: Math.min(a.limit, 6) }, (_, i) => genreTrack(a.item_id, i)));
+        case 'music/artists/artist_tracks': return ok(HISTORY.filter((t) => t.artists[0].item_id === a.item_id));
+        case 'music/artists/similar_artists': return ok(a.item_id === '2975' ? [{ item_id: '3909', provider: 'library', name: 'The Who', media_type: 'artist', uri: 'library://artist/3909' }] : []);
+        case 'party/url':
+          if (st.party === 'missing') return ws.send(JSON.stringify({ message_id: msg.message_id, error_code: 1, details: 'Invalid command: party/url' }));
+          return ok(st.party === 'noguest' ? null : 'http://10.0.1.112:8095/?join=PARTY123');
+        case 'party/player': return ok('q_media_player.kuche_2');
         case 'music/recommendations': return ok(MA_ROWS);
         case 'music/recommendations/items': return ok(MA_ROW_ITEMS[a.item_id] || []);
         case 'music/genres/library_items': return ok(MA_GENRES);

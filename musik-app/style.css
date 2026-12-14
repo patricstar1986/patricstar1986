@@ -719,3 +719,55 @@ body.has-sel #mini { display: none !important; }
   .hero-row > .hero .hero-over { display: none; }
   .hero-row > .hero .hero-title { font-size: 13px; font-weight: 700; line-height: 1.25; margin: 0; padding-right: 8px; }
 }
+
+/* =====================================================================
+   3.1 – Personalisierung: Mixe, Geschmacksprofil, Rückblick, Gemeinsam hören
+   ===================================================================== */
+.quick-chips { padding-top: 4px; }
+.quick-chips .chip .ico { width: 18px; height: 18px; }
+.chips.wrap { flex-wrap: wrap; overflow: visible; }
+
+/* Mix-Cover: Farbverlauf, Art des Mixes oben, Name unten, Künstlerbild halb durchscheinend */
+.mix-cover { isolation: isolate; }
+.mix-cover .mix-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .45; mix-blend-mode: luminosity; z-index: -1; }
+.gen-cover .mix-type { font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; opacity: .9; text-shadow: 0 1px 3px rgba(0,0,0,.35); }
+.mix-cover::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 8%; background: rgba(0,0,0,.18); z-index: -1; }
+.detail-art.mix-cover, .detail-art.review-cover { padding: 18px; }
+.detail-art.mix-cover .gen-name, .detail-art.review-cover .gen-name { font-size: 28px; }
+.review-cover { background: linear-gradient(135deg, #ffd43b, #f76707 55%, #c2255c); }
+.review-cover .gen-name { font-size: 44px !important; letter-spacing: -.03em; }
+.profile-ico { background: linear-gradient(135deg, #1ed760, #0b7285); align-items: center !important; justify-content: center !important; }
+.profile-ico .ico { display: block !important; width: 96px !important; height: 96px !important; opacity: 1; }
+.profile-ico .ico svg { width: 100%; height: 100%; }
+
+/* Geschmacksprofil */
+.profile > .detail-actions { flex-wrap: wrap; gap: 10px; }
+.taste-row { padding: 0 4px; }
+.taste-row .grow { flex: 1; min-width: 0; gap: 6px; }
+.taste-bar { display: block; height: 6px; border-radius: 3px; background: var(--bg-3); overflow: hidden; max-width: 360px; }
+.taste-bar > span { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
+.taste-like.active { color: #ff5d7a; }
+.taste-row .row-art.round { border-radius: 50%; }
+.taste-add { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+.taste-add select { flex: 1; min-width: 0; }
+
+/* Rückblick */
+.review-artists { list-style: none; padding: 0; margin: 0; display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+.review-artist { position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px; width: 100%; text-align: center; }
+.review-art { width: 100%; aspect-ratio: 1; border-radius: 50%; object-fit: cover; background: var(--bg-3); display: grid; place-items: center; }
+.review-art.gen-cover { border-radius: 50%; align-items: center; justify-content: center; }
+.review-art.gen-cover .ico { display: none; }
+.review-rank { position: absolute; top: 0; left: 0; width: 34px; height: 34px; border-radius: 50%; background: var(--accent); color: #000; font-weight: 900; display: grid; place-items: center; z-index: 1; }
+.review-name { font-weight: 700; }
+
+/* Gemeinsam hören */
+.party { display: flex; flex-direction: column; gap: 12px; }
+.party-qr { align-self: center; width: min(260px, 70vw); background: #fff; border-radius: 12px; padding: 6px; }
+.party-qr svg { display: block; width: 100%; height: auto; }
+.party-link input { width: 100%; font-size: 13px; }
+.party-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.party-actions .btn { text-decoration: none; color: inherit; }
+.party-steps { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 6px; }
+.hint.center { text-align: center; }
+/* Handy: Platz für den Seitentitel – Profil, Rückblick und Party sind über die Knöpfe auf der Startseite erreichbar */
+@media (max-width: 560px) { #profileBtn { display: none; } }

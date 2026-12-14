@@ -8,13 +8,39 @@ Home Assistant heraus.
 Der Aufbau folgt dem, was man von Musik-Apps kennt: unten eine schwebende Leiste mit **Startseite / Radio / Mediathek / Suchen**,
 darüber der Mini-Player, und ein Tipp darauf öffnet die große Wiedergabe-Ansicht.
 
+## Neu in 3.1: Für dich gemacht
+
+- **Tageszeit-Mix** („Dein Montagabend“): wechselt je nach Tageszeit (morgens, mittags, nachmittags,
+  abends, nachts) und stellt passende Musikrichtungen aus deiner Mediathek mit deinen Lieblingstiteln zusammen.
+- **Künstler-Mixe** für deine meistgehörten Künstler: der Künstler selbst, ähnliche Künstler (soweit
+  Music Assistant sie kennt) und Titel aus derselben Musikrichtung.
+- **Stimmungen** (Entspannt, Gute Laune, Energie, Konzentration, Party, Gefühlvoll, Nachdenklich) und
+  **Mixe deiner Musikrichtungen**. Music Assistant kennt keine Stimmungen; sie werden über passende
+  Musikrichtungen angenähert.
+- Jeder Mix lässt sich abspielen, zufällig abspielen, neu mischen und **als Playlist speichern**.
+- **Dein Geschmack** (Profil): deine Musikrichtungen und Lieblingskünstler aus dem Hörverlauf.
+  Richtungen mit ♥ kommen in den Mixen bevorzugt vor, weitere lassen sich hinzufügen; Künstler und
+  Richtungen lassen sich ausblenden. Diese Vorlieben werden nur auf dem jeweiligen Gerät gespeichert.
+- **Dein Rückblick:** Top-Künstler, Top-Titel, Top-Alben und Musikrichtungen; die Top-Titel lassen sich
+  als Playlist speichern. Music Assistant zählt nur, *wie oft* etwas gespielt wurde, nicht *wann* –
+  der Rückblick gilt daher für die gesamte Zeit, nicht nur für ein Jahr.
+- **Gemeinsam hören:** QR-Code und Link für Gäste über das Party-Plugin von Music Assistant. Gäste können
+  ohne Konto Titel wünschen (je nach Einstellung des Plugins auch nach vorne holen oder überspringen).
+  Dafür in Music Assistant unter Einstellungen → Plugins das Plugin „Party“ hinzufügen und
+  „Enable Guest Access via QR Code“ einschalten (Menünamen können je nach Version abweichen).
+  Ohne externe Adresse oder Fernzugriff in Music Assistant funktioniert der Link nur im eigenen WLAN.
+
+Zu finden auf der Startseite ganz oben („Für dich gemacht“, „Stimmungen“, „Deine Musikrichtungen“ und
+die Knöpfe Rückblick / Geschmack / Gemeinsam hören), am PC zusätzlich in der Seitenleiste.
+Alles davon braucht den direkten Draht zu Music Assistant (siehe unten).
+
 ## Neu in 3.0: Design im Spotify-Stil
 
 Dunkles Design mit grünem Akzent. Am PC: Seitenleiste mit deiner Bibliothek, Inhalt als
 abgerundete Fläche, Wiedergabeleiste unten mit Fortschrittsbalken. Am Handy: kompakte Kacheln
 oben auf der Startseite, Mini-Player über der Leiste unten.
 
-**Die Sicherung des vorherigen Stands (2.3.3)** und wie du zurückkommst, steht in
+**Die Sicherungen der vorherigen Stände (2.3.3 und 3.0.0)** und wie du zurückkommst, stehen in
 [`SICHERUNGEN.md`](SICHERUNGEN.md).
 
 ## Funktionen
@@ -230,7 +256,7 @@ widerrufen.
 
 - Warteschlange umsortieren per Ziehen
 - Neuerscheinungen der Musikdienste (bietet Music Assistant nicht an)
-- Favoriten setzen und Playlists bearbeiten
+- Favoriten setzen
 - Eine „echte“ App aus dem App Store bzw. Microsoft Store
 
 ## Updates
@@ -248,7 +274,7 @@ node test.mjs            # automatische Tests
 node mock-ha.mjs         # Test-Server zum Ausprobieren: http://localhost:8123/local/musik/index.html
 ```
 
-Die Schnittstelle von Music Assistant (Empfehlungen, Musikrichtungen, Warteschlange) ist im
+Die Schnittstelle von Music Assistant (Empfehlungen, Musikrichtungen, Warteschlange, Hörverlauf, Party-Plugin) ist im
 Test-Server nach dem Quellcode von Music Assistant 2.10.9 nachgebaut. Gegen einen echten
 Music-Assistant-Server wurde dieser Teil nicht getestet.
 

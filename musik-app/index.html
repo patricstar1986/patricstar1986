@@ -15,7 +15,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/icon-180.png">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=3.0.0">
+  <link rel="stylesheet" href="style.css?v=3.1.0">
   <title>Musik</title>
 </head>
 <body>
@@ -66,6 +66,9 @@
       <button class="tab" data-tab="library"><span class="ico" data-icon="library"></span><span>Mediathek</span></button>
       <button class="tab mobile-only" data-tab="search"><span class="ico" data-icon="search"></span><span>Suchen</span></button>
       <div class="side-only side-group">
+        <button class="side-item" id="sideProfile"><span class="ico small" data-icon="artist"></span><span>Dein Geschmack</span></button>
+        <button class="side-item" id="sideReview"><span class="ico small" data-icon="clock"></span><span>Dein Rückblick</span></button>
+        <button class="side-item" id="sideParty"><span class="ico small" data-icon="broadcast"></span><span>Gemeinsam hören</span></button>
         <button class="side-item" data-lib="album" data-order="timestamp_added_desc"><span class="ico small" data-icon="clock"></span><span>Zuletzt hinzugefügt</span></button>
         <button class="side-item" data-lib="artist"><span class="ico small" data-icon="artist"></span><span>Künstler</span></button>
         <button class="side-item" data-lib="album"><span class="ico small" data-icon="album"></span><span>Alben</span></button>
@@ -95,6 +98,9 @@
           <button id="deviceBtn" class="device-chip" aria-haspopup="dialog" aria-label="Wiedergabegerät wählen">
             <span class="ico small" data-icon="speaker"></span>
             <span id="deviceName" class="device-name">Gerät wählen</span>
+          </button>
+          <button id="profileBtn" class="icon-btn" aria-label="Dein Geschmack" title="Dein Geschmack">
+            <span class="ico" data-icon="artist"></span>
           </button>
           <button id="settingsBtn" class="icon-btn" aria-label="Einstellungen">
             <span class="ico" data-icon="gear"></span>
@@ -268,6 +274,6 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-  <script type="module" src="app.js?v=3.0.0"></script>
+  <script type="module" src="app.js?v=3.1.0"></script>
 </body>
 </html>

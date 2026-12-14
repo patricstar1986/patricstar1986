@@ -526,6 +526,151 @@ await test('Hörbuch: Kapitel anzeigen und ab Kapitel abspielen', async () => {
   await page.click('#backBtn');
 });
 
+await test('Für dich: Tageszeit-Mix, Künstler-Mixe, Stimmungen, Musikrichtungen', async () => {
+  await page.click('.tab[data-tab=home]');
+  await page.click('.tab[data-tab=home]');
+  await page.waitForSelector('#forYou [data-mix^="day:"]');
+  const mixes = await page.$$eval('#forYou [data-for-you="mixes"] .card-name', (e) => e.map((x) => x.textContent));
+  assert.match(mixes[0], /^Dein (Sonntag|Montag|Dienstag|Mittwoch|Donnerstag|Freitag|Samstag)(morgen|mittag|nachmittag|abend|nacht)$/, 'Tageszeit-Mix zuerst');
+  assert.deepEqual(mixes.slice(1), ['Queen Mix', 'EAV Mix', 'Silbermond Mix', 'PJ Harvey Mix'], 'Künstler nach Hörverlauf');
+  const moods = await page.$$eval('#forYou [data-for-you="moods"] .card-name', (e) => e.map((x) => x.textContent));
+  assert.ok(moods.includes('Energie') && moods.includes('Gute Laune') && moods.includes('Konzentration'), moods.join(', '));
+  const genres = await page.$$eval('#forYou [data-for-you="genres"] .card-name', (e) => e.map((x) => x.textContent));
+  assert.deepEqual(genres.slice(0, 3), ['Rock Mix', 'Pop Mix', 'Schlager Mix'], 'Richtungen nach Hörverlauf (Pop: EAV und Silbermond), leere (Hip Hop) fehlen');
+  assert.ok(!genres.includes('Hip Hop Mix'));
+  await shot(page, 'desktop-fuer-dich');
+
+  await page.click('#forYou .card:has-text("Queen Mix") .card-hit');
+  await page.waitForSelector('#detail .track-row:has-text("Bohemian Rhapsody")');
+  assert.match(await page.textContent('#detail .detail-meta-line'), /Queen, The Who und mehr · \d+ Titel/);
+  const rows = await page.$$eval('#detail .track-row .row-name', (e) => e.map((x) => x.textContent));
+  assert.ok(rows.includes('Rock-Titel 1'), 'Titel aus derselben Musikrichtung');
+  assert.equal(new Set(rows).size, rows.length, 'keine doppelten Titel');
+  await shot(page, 'desktop-mix');
+  mock.state.calls.splice(0);
+  await page.click('#detail .track-row:has-text("Rock-Titel 2") .row-main');
+  let c = await waitCall(page, (x) => x.ma === 'player_queues/play_media');
+  assert.equal(c.args.media[0], 'library://track/701', 'ab dem angeklickten Titel');
+  assert.equal(c.args.media.length, rows.length, 'der ganze Mix bleibt in der Warteschlange');
+  mock.state.calls.splice(0);
+  await page.click('#detail .detail-actions .big-ico[aria-label="Zufällig abspielen"]');
+  c = await waitCall(page, (x) => x.ma === 'player_queues/play_media');
+  assert.equal(c.args.shuffle, true);
+  await page.click('#detail .detail-actions .btn:has-text("Als Playlist speichern")');
+  assert.equal(await page.inputValue('#sheetBody input'), 'Queen Mix', 'Name des Mixes ist vorgeschlagen');
+  await page.fill('#sheetBody input', 'Mein Mix');
+  await page.click('#sheetBody button[type=submit]');
+  const added = await waitCall(page, (x) => x.ma === 'music/playlists/add_playlist_tracks');
+  assert.equal(added.args.uris.length, rows.length);
+  await page.click('#backBtn');
+});
+
+await test('Geschmacksprofil: Richtungen mögen, ausblenden, Künstler ausblenden', async () => {
+  await page.click('#profileBtn');
+  await page.waitForSelector('#detail .taste-row[data-genre="7"]');
+  assert.deepEqual(await page.$$eval('#detail .taste-row[data-genre] .row-name', (e) => e.map((x) => x.textContent)), ['Rock', 'Pop', 'Schlager']);
+  assert.deepEqual(await page.$$eval('#detail .taste-row[data-artist] .row-name', (e) => e.map((x) => x.textContent)), ['Queen', 'EAV', 'Silbermond', 'PJ Harvey']);
+  await shot(page, 'desktop-profil');
+  await page.click('#detail .taste-row[data-genre="12"] .taste-like');
+  await page.waitForSelector('#detail .taste-row[data-genre="12"] .taste-like[aria-pressed=true]');
+  assert.equal(await page.textContent('#detail .taste-row[data-genre]:first-child .row-name'), 'Pop', 'gemochte Richtung steht oben');
+  await page.selectOption('#detail .taste-add select', '13');
+  await page.click('#detail .taste-add .btn');
+  await page.waitForSelector('#detail .taste-row[data-genre="13"] .taste-like[aria-pressed=true]');
+  await page.click('#detail .taste-row[data-artist="library://artist/4107"] [aria-label="EAV ausblenden"]');
+  await page.waitForSelector('#detail .chip[aria-label="EAV wieder anzeigen"]');
+  await page.click('#detail .taste-row[data-genre="11"] [aria-label="Schlager ausblenden"]');
+  await page.waitForSelector('#detail .chip[aria-label="Schlager wieder anzeigen"]');
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('musikapp.settings')).profile);
+  assert.deepEqual(saved.likeGenres.map((g) => g.name), ['Pop', 'Jazz']);
+  assert.deepEqual(saved.hideArtists.map((a) => a.name), ['EAV']);
+  assert.deepEqual(saved.hideGenres.map((g) => g.name), ['Schlager']);
+
+  // Startseite berücksichtigt das Profil
+  await page.click('.tab[data-tab=home]');
+  await page.waitForSelector('#forYou [data-mix^="day:"]');
+  const mixes = await page.$$eval('#forYou [data-for-you="mixes"] .card-name', (e) => e.map((x) => x.textContent));
+  assert.ok(!mixes.includes('EAV Mix'), 'ausgeblendeter Künstler hat keinen Mix');
+  const genres = await page.$$eval('#forYou [data-for-you="genres"] .card-name', (e) => e.map((x) => x.textContent));
+  assert.deepEqual(genres.slice(0, 2), ['Pop Mix', 'Jazz Mix'], 'gemochte Richtungen zuerst');
+  assert.ok(!genres.includes('Schlager Mix'), 'ausgeblendete Richtung fehlt');
+  await page.click('#forYou .card:has-text("Pop Mix") .card-hit');
+  await page.waitForSelector('#detail .track-row');
+  assert.ok(!(await page.$$eval('#detail .track-row .row-sub', (e) => e.map((x) => x.textContent))).includes('EAV'), 'keine Titel ausgeblendeter Künstler');
+
+  // zurücksetzen
+  await page.click('#profileBtn');
+  await page.waitForSelector('#detail .profile');
+  page.once('dialog', (d) => d.accept());
+  await page.click('#detail .btn.danger:has-text("Vorlieben zurücksetzen")');
+  await page.waitForFunction(() => !document.querySelector('#detail .chip[aria-label$="wieder anzeigen"]'));
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('musikapp.settings')).profile), { likeGenres: [], hideGenres: [], hideArtists: [] });
+  await page.click('#backBtn');
+});
+
+await test('Rückblick: Top-Künstler, Top-Titel, Top-Alben, als Playlist speichern', async () => {
+  await page.click('#sideReview');
+  await page.waitForSelector('#detail .review-artists li');
+  assert.deepEqual(await page.$$eval('#detail .review-name', (e) => e.map((x) => x.textContent)), ['Queen', 'EAV', 'Silbermond', 'PJ Harvey']);
+  const tracks = await page.$$eval('#detail .track-row .row-name', (e) => e.map((x) => x.textContent));
+  assert.equal(tracks.length, 7, 'nur schon gespielte Titel');
+  assert.equal(tracks[0], 'Bohemian Rhapsody');
+  assert.equal(await page.textContent('#detail .track-row:first-child .row-num'), '1');
+  assert.equal(await page.textContent('#detail .shelf .card:first-child .card-name'), '1000 Jahre EAV', 'meistgehörtes Album');
+  await shot(page, 'desktop-rueckblick');
+  mock.state.calls.splice(0);
+  await page.click('#detail .play-fab');
+  const c = await waitCall(page, (x) => x.ma === 'player_queues/play_media');
+  assert.equal(c.args.media.length, 7);
+  await page.click('#detail .detail-actions .btn:has-text("Als Playlist speichern")');
+  assert.equal(await page.inputValue('#sheetBody input'), `Meine Top-Titel ${new Date().getFullYear()}`);
+  await page.click('#sheetBody .btn:has-text("Abbrechen")');
+  await page.click('#backBtn');
+});
+
+await test('Gemeinsam hören: QR-Code und Link, Hilfe ohne Plugin oder Gastzugang', async () => {
+  mock.state.party = 'missing';
+  await page.click('#sideParty');
+  await page.waitForSelector('#sheetBody .party-steps');
+  assert.match(await page.textContent('#sheetBody'), /Party-Plugin von Music Assistant/);
+  assert.match(await page.textContent('#sheetBody'), /Plugin hinzufügen/);
+  await page.click('#sheetBackdrop', { position: { x: 10, y: 10 } });
+  mock.state.party = 'noguest';
+  await page.click('#sideParty');
+  await page.waitForSelector('#sheetBody .party-steps');
+  assert.match(await page.textContent('#sheetBody'), /Gastzugang .* ist ausgeschaltet/);
+  await page.click('#sheetBackdrop', { position: { x: 10, y: 10 } });
+  mock.state.party = undefined;
+  await page.click('#sideParty');
+  await page.waitForSelector('#sheetBody .party-qr svg');
+  assert.equal(await page.inputValue('#sheetBody .party-link input'), 'http://10.0.1.112:8095/?join=PARTY123');
+  assert.match(await page.textContent('#sheetBody'), /Warteschlange von „Küche“/);
+  assert.match(await page.textContent('#sheetBody'), /nur im WLAN/);
+  await shot(page, 'desktop-party');
+  await page.click('#sheetBackdrop', { position: { x: 10, y: 10 } });
+});
+
+await test('Ohne Hörverlauf: verständliche Hinweise, Stimmungen aus der Mediathek', async () => {
+  mock.state.noHistory = true;
+  await page.click('#profileBtn');
+  await page.waitForSelector('#detail .profile');
+  await page.click('#detail .btn:has-text("Neu berechnen")');
+  await page.waitForSelector('#detail .profile .hint:has-text("noch keinen Hörverlauf")');
+  await page.click('#sideReview');
+  await page.waitForSelector('#detail .empty:has-text("noch keinen Hörverlauf")');
+  await page.click('.tab[data-tab=home]');
+  await page.waitForSelector('#forYou [data-mix^="day:"]');
+  assert.deepEqual(await page.$$eval('#forYou [data-for-you="mixes"] .card', (e) => e.length), 1, 'nur der Tageszeit-Mix');
+  assert.ok((await page.$$eval('#forYou [data-for-you="moods"] .card', (e) => e.length)) > 0, 'Stimmungen aus den Richtungen der Mediathek');
+  assert.equal(await page.textContent('#forYou [data-for-you="genres"] .card:first-child .card-name'), 'Rock Mix', 'größte Richtung der Mediathek');
+  mock.state.noHistory = false;
+  await page.click('#profileBtn');
+  await page.waitForSelector('#detail .profile');
+  await page.click('#detail .btn:has-text("Neu berechnen")');
+  await page.waitForSelector('#detail .taste-row[data-artist]');
+  await page.click('.tab[data-tab=home]');
+});
+
 await test('Suche mit Gruppen und „Als Nächstes“', async () => {
   await page.fill('#sideSearch', 'queen');
   await page.waitForSelector('#searchResults h3:has-text("Künstler")');

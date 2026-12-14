@@ -2,12 +2,12 @@
 import {
   AuthError, loadAuth, saveAuth, normalizeUrl, servedByHomeAssistant, startLogin,
   finishLoginFromUrl, logout, HAConnection, F, supports, currentPosition, formatTime,
-} from './ha.js?v=3.0.0';
-import { LocalPlayer, defaultDeviceName } from './local.js?v=3.0.0';
-import { Ingress } from './ingress.js?v=3.0.0';
-import { MusicAssistantApi } from './ma.js?v=3.0.0';
+} from './ha.js?v=3.1.0';
+import { LocalPlayer, defaultDeviceName } from './local.js?v=3.1.0';
+import { Ingress } from './ingress.js?v=3.1.0';
+import { MusicAssistantApi } from './ma.js?v=3.1.0';
 
-const APP_VERSION = '3.0.0';
+const APP_VERSION = '3.1.0';
 const PAGE = 50;
 const SETTINGS_KEY = 'musikapp.settings';
 const GROUPING = 524288; // MediaPlayerEntityFeature.GROUPING
@@ -1271,7 +1271,8 @@ async function loadHome() {
   const maTop = el('div', { class: 'ma-rows', id: 'maTop' });   // Empfehlungen der Musikdienste
   const maLib = el('div', { class: 'ma-rows', id: 'maLib' });   // Reihen aus der eigenen Mediathek
   S.home.maShown = false;
-  const nodes = [el('p', { class: 'greeting' }, greeting()), maTop];
+  const forYou = el('div', { class: 'ma-rows', id: 'forYou' });  // Mixe, Tageszeit-Mix, Stimmungen (ab 3.1)
+  const nodes = [el('p', { class: 'greeting' }, greeting()), forYou, maTop];
   for (const sh of HOME_SHELVES) {
     const sec = el('section', { class: 'home-section', dataset: { shelf: sh.key } });
     if (sh.hero) {
@@ -1290,6 +1291,7 @@ async function loadHome() {
   }
   box.replaceChildren(...nodes);
   loadMaRows(req, maTop, maLib, sections);
+  loadForYou(req, forYou);
 
   let filled = 0;
   await Promise.all(HOME_SHELVES.map(async (sh) => {
@@ -1585,6 +1587,9 @@ async function renderDetail() {
   if (!item) return;
   if (item.kind === 'genre') { renderGenre(item); return; }
   endSelect();
+  if (item.kind === 'mix') { renderMix(item); return; }
+  if (item.kind === 'profile') { renderProfile(item); return; }
+  if (item.kind === 'review') { renderReview(item); return; }
   if (item.uri && ingress.possible) {
     box.replaceChildren(el('div', { class: 'more' }, el('div', { class: 'spinner', 'aria-label': 'Lädt' })));
     if (await renderDetailMa(item)) return;
@@ -1733,6 +1738,7 @@ function openNowMore() {
   add('speaker', 'Wiedergabegerät wählen / gruppieren', openDevices);
   add('queue', 'Warteschlange', openQueue, !p);
   add('lyrics', 'Songtext', () => { closeSheet(); toggleLyrics(true); }, !p);
+  add('broadcast', 'Gemeinsam hören (Party)', () => { closeSheet(); openParty(); });
   if (qinfo.crossfade !== null) add('replace', qinfo.crossfade ? 'Crossfade ausschalten' : 'Crossfade einschalten', () => { closeSheet(); toggleCrossfade(); });
   add('stop', 'Wiedergabe beenden', () => { closeSheet(); svc('media_stop'); }, !p || !supports(p, F.STOP));
   openSheet(p?.attributes?.media_title || 'Wiedergabe', body, 'actions');
@@ -1811,6 +1817,8 @@ function openSettings() {
         ma.close();
         ingress.reset();
         S.maGenres = null;
+        S.tasteRaw = null;
+        S.mixes = null;
         showLogin();
       },
     }, icon('logout', 'small'), 'Abmelden'),
@@ -1845,6 +1853,15 @@ function bindUI() {
   $('#miniDevice').addEventListener('click', openDevices);
   $('#nowDeviceBtn').addEventListener('click', openDevices);
   $('#settingsBtn').addEventListener('click', openSettings);
+  const openSpecial = (item) => {
+    closeNow();
+    if (S.stack[S.stack.length - 1]?.kind === item.kind) return;
+    openDetail(item);
+  };
+  $('#profileBtn').addEventListener('click', () => openSpecial(PROFILE_ITEM));
+  $('#sideProfile').addEventListener('click', () => openSpecial(PROFILE_ITEM));
+  $('#sideReview').addEventListener('click', () => openSpecial(REVIEW_ITEM));
+  $('#sideParty').addEventListener('click', openParty);
   $('#sheetBackdrop').addEventListener('click', closeSheet);
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
@@ -2098,6 +2115,10 @@ function trackRow(t, i, ctx = {}) {
   row._track = t;
   const play = () => {
     if (ctx.container && t.uri) maPlay(ctx.container, { option: 'replace', startItem: t.uri });
+    else if (ctx.list && t.uri) {
+      const i = Math.max(0, ctx.list.indexOf(t.uri));
+      maPlay([...ctx.list.slice(i), ...ctx.list.slice(0, i)], { option: 'replace', label: `▶ ${t.name}` });
+    }
     else if (t.media_type === 'chapter') maPlay(ctx.audiobook, { option: 'replace', startItem: t.chapter });
     else playMedia(t);
   };
@@ -2422,6 +2443,658 @@ function toggleLyrics(force) {
   $('#lyricsBtn').classList.toggle('active', show);
   $('#lyricsBtn').setAttribute('aria-pressed', String(show));
   if (show) loadLyrics();
+}
+
+// ======================================================================
+// 3.1 – Personalisierung: Mixe, Tageszeit-Mix, Geschmacksprofil, Rückblick, Gemeinsam hören
+// ======================================================================
+//
+// Grundlage ist der Hörverlauf, den Music Assistant speichert: wie oft ein Titel insgesamt
+// gespielt wurde (Sortierung „play_count_desc“) und wann zuletzt. Music Assistant speichert
+// keine Daten pro Tag oder Jahr; der Rückblick gilt deshalb für die gesamte Zeit.
+// Stimmungen gibt es in Music Assistant nicht; sie werden hier über Musikrichtungen angenähert.
+
+const MOODS = [
+  { id: 'chill', name: 'Entspannt', desc: 'Ruhige Musik zum Abschalten', c1: '#74c0fc', c2: '#3b5bdb',
+    tokens: ['chill', 'chillout', 'ambient', 'lounge', 'acoustic', 'akustik', 'downtempo', 'lofi', 'easylistening', 'newage', 'singersongwriter', 'folk', 'bossanova'] },
+  { id: 'happy', name: 'Gute Laune', desc: 'Fröhlich und zum Mitsingen', c1: '#ffd43b', c2: '#f08c00',
+    tokens: ['pop', 'dance', 'disco', 'funk', 'reggae', 'latin', 'schlager', 'ska', 'motown', 'neuedeutschewelle', 'kinder'] },
+  { id: 'energy', name: 'Energie', desc: 'Laut, schnell, kraftvoll', c1: '#fa5252', c2: '#862e9c',
+    tokens: ['rock', 'metal', 'punk', 'hardrock', 'edm', 'electro', 'techno', 'drumandbass', 'dubstep', 'hiphop', 'rap', 'workout', 'grunge'] },
+  { id: 'focus', name: 'Konzentration', desc: 'Im Hintergrund, ohne abzulenken', c1: '#20c997', c2: '#0b7285',
+    tokens: ['classical', 'klassik', 'ambient', 'instrumental', 'soundtrack', 'score', 'piano', 'lofi', 'jazz', 'postrock', 'filmmusik'] },
+  { id: 'party', name: 'Party', desc: 'Für Feiern und gute Stimmung', c1: '#ff3d81', c2: '#ffa94d',
+    tokens: ['dance', 'party', 'house', 'edm', 'disco', 'hiphop', 'pop', '80s', '90s', '80er', '90er', 'schlager', 'reggaeton', 'partyschlager'] },
+  { id: 'feel', name: 'Gefühlvoll', desc: 'Soul, Balladen und große Gefühle', c1: '#e64980', c2: '#5f3dc4',
+    tokens: ['rb', 'rnb', 'soul', 'ballad', 'ballade', 'blues', 'singersongwriter', 'acoustic', 'indiefolk', 'neosoul'] },
+  { id: 'dark', name: 'Nachdenklich', desc: 'Indie, Alternative und Melancholie', c1: '#495057', c2: '#212529',
+    tokens: ['indie', 'alternative', 'blues', 'grunge', 'shoegaze', 'darkwave', 'postpunk', 'emo', 'triphop'] },
+];
+
+/** Tageszeiten für den Tageszeit-Mix (Stunde von/bis, Name, Stimmungen) */
+const DAYPARTS = [
+  { from: 5, to: 10, part: 'morgen', moods: ['chill', 'happy'], c1: '#ffb86b', c2: '#ff6b6b' },
+  { from: 10, to: 14, part: 'mittag', moods: ['happy', 'focus'], c1: '#ffe066', c2: '#38d9a9' },
+  { from: 14, to: 18, part: 'nachmittag', moods: ['energy', 'happy'], c1: '#4dabf7', c2: '#7950f2' },
+  { from: 18, to: 22, part: 'abend', moods: ['feel', 'chill'], weekend: ['party', 'happy'], c1: '#f783ac', c2: '#5f3dc4' },
+  { from: 22, to: 29, part: 'nacht', moods: ['chill', 'dark', 'focus'], c1: '#364fc7', c2: '#0b0b2b' },
+];
+const WEEKDAYS = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
+
+const shuffleArr = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const genreMatches = (name, tokens) => {
+  const n = normGenre(name);
+  return !!n && tokens.some((t) => n === t || (t.length >= 4 && n.includes(t)));
+};
+const spinnerNode = () => el('div', { class: 'more' }, el('div', { class: 'spinner', 'aria-label': 'Lädt' }));
+
+// ---------- Geschmacksprofil: Einstellungen ----------
+function profile() {
+  const p = S.settings.profile || {};
+  return { likeGenres: p.likeGenres || [], hideGenres: p.hideGenres || [], hideArtists: p.hideArtists || [] };
+}
+function saveProfile(p) {
+  S.settings.profile = p;
+  saveSettings();
+  S.mixes = null;           // Mixe neu zusammenstellen
+  S.home.loaded = false;    // Startseite beim nächsten Besuch neu laden
+}
+
+// ---------- Hörverlauf von Music Assistant ----------
+/**
+ * Liest den Hörverlauf (meistgespielte Titel), leitet daraus Künstler, Alben und Musikrichtungen ab
+ * und merkt sich das Ergebnis 10 Minuten.
+ */
+async function tasteData(force = false) {
+  if (!force && S.tasteRaw && Date.now() - S.tasteRaw.at < 10 * 60e3) return S.tasteRaw;
+  if (!force && S.tastePending) return S.tastePending;
+  if (!(await maOk())) return null;
+  S.tastePending = (async () => {
+    const [tracks, genres] = await Promise.all([
+      ma.send('music/tracks/library_items', { limit: 300, order_by: 'play_count_desc' }),
+      ma.send('music/genres/library_items', { limit: 500 }).catch(() => []),
+    ]);
+    // Nur Titel, die wirklich schon gespielt wurden (sonst wäre die Reihenfolge zufällig)
+    const played = (tracks || []).filter((t) => t && t.uri && t.last_played);
+    const n = played.length;
+    const artists = new Map();
+    const albums = new Map();
+    played.forEach((t, i) => {
+      const w = n - i; // weiter oben = öfter gespielt = mehr Gewicht
+      const as = (t.artists || []).filter((a) => a && a.name);
+      as.forEach((a, j) => {
+        const key = a.uri || a.name;
+        const e = artists.get(key) || { ...a, key, weight: 0, plays: 0 };
+        e.weight += j === 0 ? w : w / 2;
+        e.plays++;
+        artists.set(key, e);
+      });
+      if (t.album?.uri && t.album.name) {
+        const e = albums.get(t.album.uri) || { ...t.album, media_type: 'album', artists: as.slice(0, 1), weight: 0 };
+        e.weight += w;
+        albums.set(t.album.uri, e);
+      }
+    });
+    const topArtists = [...artists.values()].sort((a, b) => b.weight - a.weight);
+    const topAlbums = [...albums.values()].sort((a, b) => b.weight - a.weight);
+
+    // Musikrichtungen der Lieblingskünstler (bzw. -titel) mit Gewicht
+    const libGenres = (genres || []).filter((g) => g && g.item_id != null && g.name)
+      .map((g) => ({ id: String(g.item_id), name: g.name }));
+    const gw = new Map();
+    const artistGenres = {};
+    const lookups = topArtists.filter((a) => a.provider === 'library' && a.item_id != null).slice(0, 12)
+      .map((a) => ({ type: 'artist', id: a.item_id, weight: a.weight, key: a.key }));
+    if (lookups.length < 3) {
+      for (const t of played.slice(0, 15)) if (t.provider === 'library') lookups.push({ type: 'track', id: t.item_id, weight: 1, key: null });
+    }
+    await Promise.all(lookups.map(async (l) => {
+      let gs = [];
+      try { gs = await ma.send('music/genres/genres_for_media_item', { media_type: l.type, media_id: String(l.id) }); } catch { /* ohne Richtung */ }
+      for (const g of gs || []) {
+        if (!g || g.item_id == null) continue;
+        const id = String(g.item_id);
+        const e = gw.get(id) || { id, name: g.name, weight: 0 };
+        e.weight += l.weight;
+        gw.set(id, e);
+        if (l.key) (artistGenres[l.key] = artistGenres[l.key] || []).push(id);
+      }
+    }));
+    // Wie viele Titel hat jede Richtung in der Mediathek? (leere Richtungen nicht anbieten)
+    let counts = {};
+    if (libGenres.length) {
+      try { counts = await ma.send('music/genres/media_counts', { genre_ids: libGenres.map((g) => g.id) }) || {}; } catch { counts = {}; }
+    }
+    const trackCount = (id) => {
+      const c = counts[id] || counts[Number(id)];
+      return c ? Number(c.track ?? c.tracks ?? 0) : null; // null = unbekannt
+    };
+    for (const g of libGenres) g.tracks = trackCount(g.id);
+    const usable = libGenres.filter((g) => g.tracks !== 0);
+    return {
+      at: Date.now(),
+      tracks: played,
+      artists: topArtists,
+      albums: topAlbums,
+      genres: [...gw.values()].filter((g) => trackCount(g.id) !== 0).sort((a, b) => b.weight - a.weight),
+      artistGenres,
+      libGenres: usable.sort((a, b) => (b.tracks || 0) - (a.tracks || 0)),
+    };
+  })();
+  try {
+    S.tasteRaw = await S.tastePending;
+    return S.tasteRaw;
+  } finally {
+    S.tastePending = null;
+  }
+}
+
+/** Hörverlauf mit den eigenen Vorlieben verrechnet (ausgeblendet / „mehr davon“) */
+function tasteView(raw) {
+  const pr = profile();
+  const hideA = new Set(pr.hideArtists.map((a) => a.key));
+  const hideNames = new Set(pr.hideArtists.map((a) => String(a.name || '').toLowerCase()));
+  const hideG = new Set(pr.hideGenres.map((g) => String(g.id)));
+  const likeG = new Set(pr.likeGenres.map((g) => String(g.id)));
+  const artists = raw.artists.filter((a) => !hideA.has(a.key) && !hideNames.has(a.name.toLowerCase()));
+  const genres = raw.genres.filter((g) => !hideG.has(g.id)).map((g) => ({ ...g, liked: likeG.has(g.id) }));
+  for (const g of pr.likeGenres) {
+    if (!genres.some((x) => x.id === String(g.id)) && !hideG.has(String(g.id))) genres.push({ id: String(g.id), name: g.name, weight: 0, liked: true });
+  }
+  genres.sort((a, b) => (b.liked - a.liked) || (b.weight - a.weight));
+  const hidden = (t) => (t.artists || []).some((a) => hideA.has(a.uri || a.name) || hideNames.has(String(a.name || '').toLowerCase()));
+  return { artists, genres, hideG, likeG, hidden, libGenres: raw.libGenres.filter((g) => !hideG.has(g.id)) };
+}
+
+// ---------- Mixe zusammenstellen ----------
+const genreTracks = (id, n) => ma.send('music/genres/tracks', { item_id: String(id), limit: n, order_by: 'random' }).then((r) => r || [], () => []);
+
+/** Abwechselnd aus mehreren Quellen, ohne Doppelte und ohne ausgeblendete Künstler */
+function blend(lists, limit, view) {
+  const seen = new Set();
+  const out = [];
+  const qs = lists.map((l) => (l || []).slice());
+  while (out.length < limit && qs.some((q) => q.length)) {
+    for (const q of qs) {
+      while (q.length) {
+        const t = q.shift();
+        if (!t?.uri || seen.has(t.uri) || (view && view.hidden(t))) continue;
+        seen.add(t.uri);
+        out.push(t);
+        break;
+      }
+      if (out.length >= limit) break;
+    }
+  }
+  return out;
+}
+
+/** Passende Richtungen zu Stimmungen: zuerst die aus dem eigenen Geschmack, dann die aus der Mediathek */
+function genresForMoods(moodIds, view, max = 4) {
+  const tokens = MOODS.filter((m) => moodIds.includes(m.id)).flatMap((m) => m.tokens);
+  const out = [];
+  const add = (g) => { if (out.length < max && !out.some((x) => x.id === g.id) && genreMatches(g.name, tokens)) out.push(g); };
+  view.genres.forEach(add);
+  view.libGenres.forEach(add);
+  return out;
+}
+
+function daypart(now = new Date()) {
+  let h = now.getHours();
+  let day = now.getDay();
+  if (h < 5) { h += 24; day = (day + 6) % 7; } // 0–5 Uhr zählt noch zur Nacht davor
+  const dp = DAYPARTS.find((d) => h >= d.from && h < d.to) || DAYPARTS[0];
+  const weekend = day === 5 || day === 6; // Freitag- und Samstagabend
+  return { ...dp, day, title: `${WEEKDAYS[day]}${dp.part}`, moods: weekend && dp.weekend ? dp.weekend : dp.moods };
+}
+
+function makeMix(key, props, build) {
+  return { kind: 'mix', key, type: 'Mix', ...props, build, tracks: null };
+}
+
+function buildMixes(raw) {
+  const view = tasteView(raw);
+  const dp = daypart();
+  const recent = () => shuffleArr(raw.tracks.filter((t) => !view.hidden(t)).slice(0, 80)).slice(0, 15);
+
+  // 1) Tageszeit-Mix
+  const dayGenres = genresForMoods(dp.moods, view);
+  const dayNames = dayGenres.map((g) => g.name).slice(0, 3);
+  const daylist = makeMix(`day:${dp.title}`, {
+    type: 'Tageszeit-Mix', name: `Dein ${dp.title}`, short: dp.title, c1: dp.c1, c2: dp.c2,
+    desc: dayNames.length ? `${dayNames.join(', ')} und Lieblingstitel – passend zur Tageszeit` : 'Deine Lieblingstitel – passend zur Tageszeit',
+  }, async () => {
+    const gs = dayGenres.length ? dayGenres : view.genres.slice(0, 3);
+    const lists = await Promise.all(gs.map((g) => genreTracks(g.id, 25)));
+    return blend([...lists, recent()], 50, view);
+  });
+
+  // 2) Mixe der Lieblingskünstler (Künstler + ähnliche Künstler + gleiche Richtung)
+  const artistMixes = view.artists.filter((a) => a.provider === 'library' && a.item_id != null).slice(0, 6).map((a, i) => {
+    const [c1, c2] = coverColors(a.name);
+    return makeMix(`artist:${a.key}`, {
+      type: 'Künstler-Mix', name: `${a.name} Mix`, short: `${a.name} Mix`, c1, c2, image: ma.imageUrl(a.image, 256) || null,
+      desc: `${a.name} und ähnliche Musik`, artist: a, rank: i,
+    }, async () => {
+      const ref = { item_id: String(a.item_id), provider_instance_id_or_domain: 'library' };
+      const [own, similar] = await Promise.all([
+        ma.send('music/artists/artist_tracks', ref).catch(() => []),
+        ma.send('music/artists/similar_artists', { ...ref, limit: 8 }).catch(() => []),
+      ]);
+      const sims = (similar || []).filter((s) => s && s.item_id != null).slice(0, 5);
+      const simLists = await Promise.all(sims.map((s) => (s.provider === 'library'
+        ? ma.send('music/artists/artist_tracks', { item_id: String(s.item_id), provider_instance_id_or_domain: 'library' })
+        : ma.send('music/artists/top_tracks', { item_id: String(s.item_id), provider_instance_id_or_domain: s.provider }))
+        .then((r) => shuffleArr(r || []).slice(0, 4), () => [])));
+      const gids = (raw.artistGenres[a.key] || []).filter((id) => !view.hideG.has(id)).slice(0, 2);
+      const genreLists = await Promise.all(gids.map((id) => genreTracks(id, 15)));
+      const names = sims.map((s) => s.name).filter(Boolean).slice(0, 2);
+      if (names.length) setArtistDesc(a, names);
+      return blend([shuffleArr(own || []).slice(0, 20), ...simLists, ...genreLists], 40, view);
+    });
+  });
+  function setArtistDesc(a, names) {
+    const m = artistMixes.find((x) => x.artist === a);
+    if (m) m.desc = `${a.name}, ${names.join(', ')} und mehr`;
+  }
+
+  // 3) Richtungs-Mixe (gemochte zuerst, sonst die meistgehörten; ohne Hörverlauf: die größten in der Mediathek)
+  const genreSrc = view.genres.length ? view.genres : view.libGenres;
+  const genreMixes = genreSrc.slice(0, 6).map((g) => {
+    const [c1, c2] = coverColors(g.name);
+    return makeMix(`genre:${g.id}`, {
+      type: 'Musikrichtung', name: `${g.name} Mix`, short: g.name, c1, c2, liked: !!g.liked,
+      desc: g.liked ? 'Du möchtest mehr davon' : `${g.name} aus deiner Mediathek`,
+    }, async () => blend([shuffleArr(await genreTracks(g.id, 80))], 50, view));
+  });
+
+  // 4) Stimmungen (über Musikrichtungen angenähert)
+  const moodMixes = MOODS.map((m) => {
+    const gs = genresForMoods([m.id], view, 5);
+    if (!gs.length) return null;
+    return makeMix(`mood:${m.id}`, {
+      type: 'Stimmung', name: m.name, short: m.name, c1: m.c1, c2: m.c2,
+      desc: `${m.desc} – ${gs.slice(0, 3).map((g) => g.name).join(', ')}`,
+    }, async () => {
+      const lists = await Promise.all(gs.map((g) => genreTracks(g.id, 20)));
+      return blend(lists.map(shuffleArr), 50, view);
+    });
+  }).filter(Boolean);
+
+  return { daylist, artistMixes, genreMixes, moodMixes, view, daypartKey: dp.title };
+}
+
+/** Mixe nur einmal pro Tageszeit zusammenstellen (und nach Änderungen am Profil) */
+async function getMixes() {
+  const raw = await tasteData();
+  if (!raw) return null;
+  if (!S.mixes || S.mixes.raw !== raw || S.mixes.daypartKey !== daypart().title) S.mixes = { ...buildMixes(raw), raw };
+  return S.mixes;
+}
+
+function mixTracksOf(mix) {
+  if (!mix.tracks) {
+    mix.tracks = mix.build().catch((e) => { mix.tracks = null; throw e; });
+  }
+  return mix.tracks;
+}
+
+async function playMix(mix, { shuffle = false } = {}) {
+  let tracks;
+  try { tracks = await mixTracksOf(mix); } catch (e) { toast('Mix konnte nicht erstellt werden: ' + e.message, true); return; }
+  if (!tracks.length) { toast('Für diesen Mix wurden keine Titel gefunden.', true); return; }
+  maPlay(tracks.map((t) => t.uri), { option: 'replace', shuffle: shuffle || null, label: `▶ ${mix.name}` });
+}
+
+async function saveAsPlaylist(name, uris) {
+  if (!uris.length) { toast('Keine Titel zum Speichern.', true); return; }
+  const chosen = await askName('Als Playlist speichern', name);
+  if (!chosen) return;
+  try {
+    const pl = await createPlaylist(chosen);
+    await ma.send('music/playlists/add_playlist_tracks', { db_playlist_id: String(pl.item_id), uris });
+    toast(`Playlist „${chosen}“ mit ${uris.length} Titeln gespeichert`);
+  } catch (e) {
+    toast('Speichern fehlgeschlagen: ' + e.message, true);
+  }
+}
+
+// ---------- Kacheln ----------
+function mixArt(mix, cls) {
+  const box = el('div', { class: `${cls} gen-cover mix-cover`, style: `background: linear-gradient(135deg, ${mix.c1}, ${mix.c2})` });
+  if (mix.image) {
+    const img = el('img', { class: 'mix-img', src: mix.image, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' });
+    img.addEventListener('error', () => img.remove(), { once: true });
+    box.append(img);
+  }
+  box.append(el('span', { class: 'mix-type' }, mix.type), el('span', { class: 'gen-name' }, mix.short || mix.name));
+  return box;
+}
+
+function mixCard(mix) {
+  const sub = el('span', { class: 'card-sub' }, mix.desc || '');
+  const card = el('div', { class: 'card mix-card', dataset: { mix: mix.key } },
+    el('button', { class: 'card-hit', onclick: () => openDetail(mix) },
+      mixArt(mix, 'card-art'), el('span', { class: 'card-name' }, mix.name), sub),
+    el('button', { class: 'card-play', 'aria-label': `${mix.name} abspielen`, onclick: (e) => { e.stopPropagation(); playMix(mix); } }, icon('play')));
+  return card;
+}
+
+const PROFILE_ITEM = { kind: 'profile', name: 'Dein Geschmack' };
+const REVIEW_ITEM = { kind: 'review', name: 'Dein Rückblick' };
+
+/** „Für dich“ auf der Startseite: Tageszeit-Mix, eigene Mixe, Stimmungen, Richtungen */
+async function loadForYou(req, box) {
+  if (!(await maOk())) return;
+  let mixes;
+  try { mixes = await getMixes(); } catch { return; }
+  if (req !== S.home.req || !mixes) return;
+  const quick = el('div', { class: 'chips quick-chips' },
+    el('button', { class: 'chip', onclick: () => openDetail(REVIEW_ITEM) }, icon('clock', 'small'), 'Dein Rückblick'),
+    el('button', { class: 'chip', onclick: () => openDetail(PROFILE_ITEM) }, icon('artist', 'small'), 'Dein Geschmack'),
+    el('button', { class: 'chip', onclick: openParty }, icon('broadcast', 'small'), 'Gemeinsam hören'));
+  const section = (title, cards, key, onHead) => el('section', { class: 'home-section', dataset: { forYou: key } },
+    onHead ? shelfHead(title, onHead) : el('div', { class: 'shelf-head' }, el('h2', { class: 'shelf-title' }, title)),
+    shelfBox('shelf', cards));
+  const nodes = [quick];
+  nodes.push(section('Für dich gemacht', [mixes.daylist, ...mixes.artistMixes].map(mixCard), 'mixes', () => openDetail(PROFILE_ITEM)));
+  if (mixes.moodMixes.length) nodes.push(section('Stimmungen', mixes.moodMixes.map(mixCard), 'moods'));
+  if (mixes.genreMixes.length) nodes.push(section('Deine Musikrichtungen', mixes.genreMixes.map(mixCard), 'genres'));
+  box.replaceChildren(...nodes);
+}
+
+// ---------- Ansicht: ein Mix ----------
+async function renderMix(mix) {
+  const box = $('#detail');
+  const still = () => S.stack[S.stack.length - 1] === mix;
+  const content = el('div', { class: 'detail-body' }, spinnerNode());
+  const meta = el('span', { class: 'detail-meta-line' }, mix.desc || '');
+  const selectBtn = el('button', { class: 'icon-btn detail-select', 'aria-label': 'Titel auswählen', title: 'Auswählen', hidden: true }, icon('select'));
+  const saveBtn = el('button', { class: 'btn slim', hidden: true }, icon('add', 'small'), 'Als Playlist speichern');
+  box.replaceChildren(
+    el('div', { class: 'detail-hero', style: `--hero: ${mix.c1}` },
+      mixArt(mix, 'detail-art'),
+      el('div', { class: 'detail-meta' },
+        el('span', { class: 'detail-type' }, mix.type),
+        el('h2', { class: 'detail-title' }, mix.name),
+        meta)),
+    el('div', { class: 'detail-actions' },
+      el('button', { class: 'play-fab', 'aria-label': 'Abspielen', onclick: () => playMix(mix) }, icon('play')),
+      el('button', { class: 'icon-btn big-ico', 'aria-label': 'Zufällig abspielen', title: 'Zufällig', onclick: () => playMix(mix, { shuffle: true }) }, icon('shuffle')),
+      el('button', { class: 'icon-btn big-ico', 'aria-label': 'Neu mischen', title: 'Neu mischen', onclick: () => { mix.tracks = null; renderMix(mix); } }, icon('replace')),
+      selectBtn, saveBtn),
+    content);
+  let raw;
+  try { raw = await mixTracksOf(mix); } catch (e) {
+    if (still()) content.replaceChildren(el('p', { class: 'empty' }, 'Mix konnte nicht erstellt werden: ' + e.message));
+    return;
+  }
+  if (!still()) return;
+  const tracks = raw.map(trackFromMa).filter(Boolean);
+  if (!tracks.length) {
+    content.replaceChildren(el('p', { class: 'empty' }, 'Dafür wurden in deiner Mediathek keine passenden Titel gefunden.'));
+    return;
+  }
+  const total = tracks.reduce((s, t) => s + (t.duration || 0), 0);
+  meta.textContent = [mix.desc, `${tracks.length} Titel`, total ? formatTime(total).replace(/^(\d+):(\d+):\d+$/, '$1 Std. $2 Min.') : null].filter(Boolean).join(' · ');
+  const uris = tracks.map((t) => t.uri);
+  content.replaceChildren(trackTable(tracks, { list: uris, showAlbum: true }),
+    el('p', { class: 'hint' }, mix.kind === 'mix' && mix.key.startsWith('mood:')
+      ? 'Music Assistant kennt keine Stimmungen. Dieser Mix wird über passende Musikrichtungen zusammengestellt.'
+      : 'Zusammengestellt aus deiner Mediathek und deinem Hörverlauf in Music Assistant.'));
+  selectBtn.hidden = false;
+  selectBtn.onclick = () => startSelect({ kind: 'tracks' }, content);
+  saveBtn.hidden = false;
+  saveBtn.onclick = () => saveAsPlaylist(mix.name, uris);
+}
+
+// ---------- Ansicht: Geschmacksprofil ----------
+function needMaNode(what) {
+  return el('div', { class: 'empty' },
+    el('p', {}, `${what} braucht den direkten Draht zu Music Assistant.`),
+    el('p', { class: 'small' }, 'Öffne die App dazu über Home Assistant mit einem Administrator-Konto.'));
+}
+
+async function renderProfile(item, force = false) {
+  const box = $('#detail');
+  const still = () => S.stack[S.stack.length - 1] === item;
+  box.replaceChildren(
+    el('div', { class: 'detail-hero profile-hero', style: '--hero: #1ed760' },
+      el('div', { class: 'detail-art gen-cover round profile-ico' }, icon('artist')),
+      el('div', { class: 'detail-meta' },
+        el('span', { class: 'detail-type' }, 'Geschmacksprofil'),
+        el('h2', { class: 'detail-title' }, 'Dein Geschmack'),
+        el('span', { class: 'detail-meta-line' }, 'Aus deinem Hörverlauf in Music Assistant'))),
+    spinnerNode());
+  if (!(await maOk())) { if (still()) box.lastChild.replaceWith(needMaNode('Das Geschmacksprofil')); return; }
+  let raw;
+  try { raw = await tasteData(force); } catch (e) {
+    if (still()) box.lastChild.replaceWith(el('p', { class: 'empty' }, 'Hörverlauf konnte nicht geladen werden: ' + e.message));
+    return;
+  }
+  if (!still() || !raw) return;
+  const pr = profile();
+  const view = tasteView(raw);
+  const body = el('div', { class: 'profile' });
+  const change = (fn) => { const p = profile(); fn(p); saveProfile(p); renderProfile(item); };
+
+  body.append(el('div', { class: 'detail-actions' },
+    el('button', { class: 'btn', onclick: () => openDetail(REVIEW_ITEM) }, icon('clock', 'small'), 'Rückblick'),
+    el('button', { class: 'btn', onclick: openParty }, icon('broadcast', 'small'), 'Gemeinsam hören'),
+    el('button', { class: 'btn', onclick: () => { S.mixes = null; S.home.loaded = false; renderProfile(item, true); } }, icon('replace', 'small'), 'Neu berechnen')));
+
+  if (!raw.tracks.length) {
+    body.append(el('p', { class: 'hint' }, 'Music Assistant hat noch keinen Hörverlauf gespeichert. Sobald du Musik hörst, erscheinen hier deine Lieblingskünstler und Musikrichtungen. Musikrichtungen, die du magst, kannst du schon jetzt unten auswählen.'));
+  }
+
+  // Musikrichtungen
+  body.append(el('h3', { class: 'section-title' }, 'Deine Musikrichtungen'));
+  const max = Math.max(1, ...view.genres.map((g) => g.weight));
+  const genreList = el('div', { class: 'list taste-list' });
+  for (const g of view.genres.slice(0, 15)) {
+    const pct = g.weight ? Math.max(4, Math.round((g.weight / max) * 100)) : 0;
+    genreList.append(el('div', { class: 'row taste-row', dataset: { genre: g.id } },
+      el('span', { class: 'row-text grow' },
+        el('span', { class: 'row-name' }, g.name),
+        el('span', { class: 'taste-bar' }, el('span', { style: `width: ${pct}%` }))),
+      el('button', {
+        class: 'icon-btn taste-like' + (g.liked ? ' active' : ''), 'aria-pressed': g.liked ? 'true' : 'false',
+        'aria-label': `${g.name}: mehr davon`, title: 'Mehr davon',
+        onclick: () => change((p) => {
+          p.likeGenres = g.liked ? p.likeGenres.filter((x) => String(x.id) !== g.id) : [...p.likeGenres, { id: g.id, name: g.name }];
+        }),
+      }, icon('heart', 'small')),
+      el('button', {
+        class: 'icon-btn', 'aria-label': `${g.name} ausblenden`, title: 'Ausblenden',
+        onclick: () => change((p) => {
+          p.likeGenres = p.likeGenres.filter((x) => String(x.id) !== g.id);
+          p.hideGenres = [...p.hideGenres, { id: g.id, name: g.name }];
+        }),
+      }, icon('close', 'small'))));
+  }
+  if (!view.genres.length) genreList.append(el('p', { class: 'hint' }, 'Noch keine Musikrichtungen erkannt.'));
+  body.append(genreList);
+
+  // Weitere Richtung hinzufügen
+  const others = view.libGenres.filter((g) => !view.genres.some((x) => x.id === g.id));
+  if (others.length) {
+    const sel = el('select', { 'aria-label': 'Musikrichtung, die du magst' },
+      el('option', { value: '' }, 'Musikrichtung auswählen …'),
+      others.map((g) => el('option', { value: g.id }, g.tracks ? `${g.name} (${g.tracks} Titel)` : g.name)));
+    body.append(el('div', { class: 'taste-add' }, sel,
+      el('button', {
+        class: 'btn slim', onclick: () => {
+          const g = others.find((x) => x.id === sel.value);
+          if (g) change((p) => { p.likeGenres = [...p.likeGenres, { id: g.id, name: g.name }]; });
+        },
+      }, icon('heart', 'small'), 'Mag ich')));
+  }
+
+  // Künstler
+  body.append(el('h3', { class: 'section-title' }, 'Deine Lieblingskünstler'));
+  const artistList = el('div', { class: 'list taste-list' });
+  for (const a of view.artists.slice(0, 12)) {
+    const item2 = fromMaApi({ ...a, media_type: 'artist' });
+    artistList.append(el('div', { class: 'row taste-row', dataset: { artist: a.key } },
+      el('button', { class: 'row-main', onclick: () => item2 && openDetail(item2) },
+        artNode(ma.imageUrl(a.image, 160), 'artist', 'row-art round', a.name),
+        el('span', { class: 'row-text' },
+          el('span', { class: 'row-name' }, a.name),
+          el('span', { class: 'row-sub' }, a.plays === 1 ? '1 Titel unter deinen meistgehörten' : `${a.plays} Titel unter deinen meistgehörten`))),
+      el('button', {
+        class: 'icon-btn', 'aria-label': `${a.name} ausblenden`, title: 'Nicht mehr in Mixen',
+        onclick: () => change((p) => { p.hideArtists = [...p.hideArtists, { key: a.key, name: a.name }]; }),
+      }, icon('close', 'small'))));
+  }
+  if (!view.artists.length) artistList.append(el('p', { class: 'hint' }, 'Noch keine Lieblingskünstler erkannt.'));
+  body.append(artistList);
+
+  // Ausgeblendet
+  if (pr.hideGenres.length || pr.hideArtists.length) {
+    body.append(el('h3', { class: 'section-title' }, 'Ausgeblendet'),
+      el('p', { class: 'hint' }, 'Kommt nicht in deine Mixe. Tippen zum wieder Anzeigen.'),
+      el('div', { class: 'chips wrap' },
+        pr.hideGenres.map((g) => el('button', { class: 'chip', 'aria-label': `${g.name} wieder anzeigen`, onclick: () => change((p) => { p.hideGenres = p.hideGenres.filter((x) => String(x.id) !== String(g.id)); }) }, g.name, icon('close', 'small'))),
+        pr.hideArtists.map((a) => el('button', { class: 'chip', 'aria-label': `${a.name} wieder anzeigen`, onclick: () => change((p) => { p.hideArtists = p.hideArtists.filter((x) => x.key !== a.key); }) }, a.name, icon('close', 'small')))));
+  }
+
+  body.append(
+    el('p', { class: 'hint' }, 'So wird das Profil genutzt: Musikrichtungen mit ♥ kommen in deinen Mixen und im Tageszeit-Mix bevorzugt vor. Ausgeblendete Künstler und Richtungen tauchen in den Mixen nicht mehr auf. Die Einstellungen werden nur auf diesem Gerät gespeichert.'),
+    el('div', { class: 'more' }, el('button', {
+      class: 'btn danger', onclick: () => { if (confirm('Alle Vorlieben in deinem Profil zurücksetzen?')) { saveProfile({ likeGenres: [], hideGenres: [], hideArtists: [] }); renderProfile(item); } },
+    }, 'Vorlieben zurücksetzen')));
+  box.lastChild.replaceWith(body);
+}
+
+// ---------- Ansicht: Rückblick ----------
+async function renderReview(item) {
+  const box = $('#detail');
+  const still = () => S.stack[S.stack.length - 1] === item;
+  const year = new Date().getFullYear();
+  const playBtn = el('button', { class: 'play-fab', 'aria-label': 'Top-Titel abspielen', hidden: true }, icon('play'));
+  const saveBtn = el('button', { class: 'btn slim', hidden: true }, icon('add', 'small'), 'Als Playlist speichern');
+  const content = el('div', { class: 'detail-body' }, spinnerNode());
+  box.replaceChildren(
+    el('div', { class: 'detail-hero review-hero', style: '--hero: #f59f00' },
+      el('div', { class: 'detail-art gen-cover review-cover' }, el('span', { class: 'mix-type' }, 'Rückblick'), el('span', { class: 'gen-name' }, String(year))),
+      el('div', { class: 'detail-meta' },
+        el('span', { class: 'detail-type' }, 'Rückblick'),
+        el('h2', { class: 'detail-title' }, 'Deine Lieblingsmusik'),
+        el('span', { class: 'detail-meta-line' }, 'Über die gesamte Zeit, die Music Assistant mitzählt'))),
+    el('div', { class: 'detail-actions' }, playBtn, saveBtn),
+    content);
+  if (!(await maOk())) { if (still()) content.replaceChildren(needMaNode('Der Rückblick')); return; }
+  let raw;
+  try { raw = await tasteData(); } catch (e) {
+    if (still()) content.replaceChildren(el('p', { class: 'empty' }, 'Hörverlauf konnte nicht geladen werden: ' + e.message));
+    return;
+  }
+  if (!still() || !raw) return;
+  if (!raw.tracks.length) {
+    content.replaceChildren(el('p', { class: 'empty' }, 'Music Assistant hat noch keinen Hörverlauf gespeichert. Hör ein bisschen Musik – dann gibt es hier deinen Rückblick.'));
+    return;
+  }
+  const top = raw.tracks.slice(0, 50).map(trackFromMa).filter(Boolean);
+  top.forEach((t, i) => { t.track_number = i + 1; });
+  const uris = top.map((t) => t.uri);
+  playBtn.hidden = false;
+  playBtn.onclick = () => maPlay(uris, { option: 'replace', label: '▶ Deine Top-Titel' });
+  saveBtn.hidden = false;
+  saveBtn.onclick = () => saveAsPlaylist(`Meine Top-Titel ${year}`, uris);
+
+  const nodes = [];
+  const artists = raw.artists.slice(0, 5);
+  if (artists.length) {
+    nodes.push(el('h3', { class: 'section-title' }, 'Deine Top-Künstler'),
+      el('ol', { class: 'review-artists' }, artists.map((a, i) => {
+        const it = fromMaApi({ ...a, media_type: 'artist' });
+        return el('li', {}, el('button', { class: 'review-artist', onclick: () => it && openDetail(it) },
+          el('span', { class: 'review-rank' }, String(i + 1)),
+          artNode(ma.imageUrl(a.image, 256), 'artist', 'review-art', a.name),
+          el('span', { class: 'review-name' }, a.name)));
+      })));
+  }
+  nodes.push(el('h3', { class: 'section-title' }, 'Deine Top-Titel'), trackTable(top.slice(0, 20), { list: uris, numbered: true, showAlbum: true }));
+  const albums = fromMaList(raw.albums.slice(0, 10));
+  if (albums.length) nodes.push(el('h3', { class: 'section-title' }, 'Deine Top-Alben'), shelfBox('shelf', albums.map(cardNode)));
+  if (raw.genres.length) {
+    nodes.push(el('h3', { class: 'section-title' }, 'Deine Top-Musikrichtungen'),
+      el('div', { class: 'chips wrap' }, raw.genres.slice(0, 8).map((g, i) => el('span', { class: 'chip' }, `${i + 1}. ${g.name}`))));
+  }
+  nodes.push(el('p', { class: 'hint' }, 'Music Assistant zählt, wie oft du etwas insgesamt gehört hast, speichert aber nicht, wann. Deshalb gilt dieser Rückblick für die gesamte Zeit und nicht nur für dieses Jahr.'));
+  content.replaceChildren(...nodes);
+}
+
+// ---------- Gemeinsam hören (Party-Plugin von Music Assistant) ----------
+const isLocalUrl = (u) => {
+  try {
+    const h = new URL(u).hostname;
+    return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|169\.254\.)/.test(h) || h.endsWith('.local') || h === 'localhost' || !h.includes('.');
+  } catch { return false; }
+};
+
+function partyHelp(pluginActive, detail) {
+  const steps = el('ol', { class: 'party-steps' },
+    el('li', {}, 'Music Assistant öffnen (in Home Assistant in der Seitenleiste).'),
+    pluginActive ? null : el('li', {}, 'Einstellungen → Plugins → Plugin hinzufügen → „Party“.'),
+    el('li', {}, pluginActive ? 'Einstellungen → Plugins → „Party“ öffnen.' : 'Im Party-Plugin die Einstellungen öffnen.'),
+    el('li', {}, 'Die Option „Enable Guest Access via QR Code“ (Gastzugang per QR-Code) einschalten und speichern.'),
+    el('li', {}, 'Danach hier „Gemeinsam hören“ erneut öffnen.'));
+  return [
+    el('p', {}, pluginActive
+      ? 'Der Gastzugang im Party-Plugin von Music Assistant ist ausgeschaltet.'
+      : 'Dafür braucht es das Party-Plugin von Music Assistant. Es scheint noch nicht eingerichtet zu sein.'),
+    steps,
+    el('p', { class: 'hint' }, 'Die Menünamen können je nach Version und Sprache von Music Assistant etwas abweichen.'),
+    detail ? el('p', { class: 'hint' }, `Meldung von Music Assistant: ${detail}`) : null,
+  ].filter(Boolean);
+}
+
+async function openParty() {
+  const body = el('div', { class: 'party' }, spinnerNode());
+  openSheet('Gemeinsam hören', body, 'party');
+  const here = () => sheetKind() === 'party';
+  if (!(await maOk())) {
+    if (here()) body.replaceChildren(needMaNode('Gemeinsam hören'));
+    return;
+  }
+  let url;
+  let queueId = null;
+  try {
+    url = await ma.send('party/url');
+    queueId = await ma.send('party/player').catch(() => null);
+  } catch (e) {
+    if (here()) body.replaceChildren(...partyHelp(false, e.message));
+    return;
+  }
+  if (!here()) return;
+  if (!url) { body.replaceChildren(...partyHelp(true)); return; }
+  const qrBox = el('div', { class: 'party-qr', role: 'img', 'aria-label': 'QR-Code für Gäste' });
+  try {
+    const { default: qrcode } = await import('./vendor/qrcode.js?v=3.1.0');
+    const qr = qrcode(0, 'M');
+    qr.addData(url);
+    qr.make();
+    qrBox.innerHTML = qr.createSvgTag({ cellSize: 6, margin: 3, scalable: true });
+  } catch {
+    qrBox.replaceChildren(el('p', { class: 'hint' }, 'QR-Code konnte nicht erstellt werden – der Link unten funktioniert trotzdem.'));
+  }
+  const target = queueId ? S.players.find((p) => queueIdOf(p) === queueId || p.entity_id === queueId) : null;
+  body.replaceChildren(
+    el('p', {}, 'Gäste scannen den Code mit der Handykamera und können dann – je nach Einstellung im Party-Plugin – Titel wünschen, nach vorne holen oder überspringen. Ein Konto brauchen sie nicht.'),
+    qrBox,
+    target ? el('p', { class: 'hint center' }, `Die Wünsche landen in der Warteschlange von „${playerName(target)}“.`) : null,
+    el('div', { class: 'party-link' }, el('input', { type: 'text', readonly: true, value: url, 'aria-label': 'Link für Gäste', onclick: (e) => e.target.select() })),
+    el('div', { class: 'party-actions' },
+      el('button', {
+        class: 'btn', onclick: async () => {
+          try { await navigator.clipboard.writeText(url); toast('Link kopiert'); } catch { toast('Kopieren nicht möglich – bitte den Link oben markieren.', true); }
+        },
+      }, icon('add', 'small'), 'Link kopieren'),
+      navigator.share ? el('button', { class: 'btn', onclick: () => navigator.share({ title: 'Musik mit mir hören', text: 'Wünsch dir einen Titel:', url }).catch(() => {}) }, icon('forward', 'small'), 'Teilen') : null,
+      el('a', { class: 'btn', href: url, target: '_blank', rel: 'noopener' }, icon('broadcast', 'small'), 'Party-Seite öffnen')),
+    isLocalUrl(url) ? el('p', { class: 'hint' }, 'Dieser Link funktioniert nur im WLAN bei dir zu Hause. Damit Gäste ihn auch von unterwegs öffnen können, braucht Music Assistant eine externe Adresse oder den Fernzugriff (in den Einstellungen von Music Assistant).') : null,
+  );
 }
 
 // ---------- Start ----------

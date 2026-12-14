@@ -20,4 +20,12 @@ echo "export { SendspinPlayer } from '@sendspin/sendspin-js';" > entry.js
 npx esbuild entry.js --bundle --format=esm --minify --target=es2020,safari15 --outfile=sendspin.js
 ```
 
+`qrcode.js` (für den QR-Code bei „Gemeinsam hören“) ist die unveränderte Datei `dist/qrcode.mjs` aus diesem Paket:
+
+| Paket | Version | Lizenz | Quelle |
+|---|---|---|---|
+| qrcode-generator | 2.0.4 | MIT | https://github.com/kazuhikoarase/qrcode-generator |
+
+Neu holen: `npm pack qrcode-generator@2.0.4`, dann `package/dist/qrcode.mjs` als `qrcode.js` hierher kopieren.
+
 Die vollständigen Lizenztexte liegen im Ordner `lizenzen/`.
