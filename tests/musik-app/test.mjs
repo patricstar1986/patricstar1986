@@ -291,9 +291,34 @@ await test('Vollständige Warteschlange: anzeigen, Titel anspringen, entfernen',
   await shot(page, 'desktop-warteschlange-voll');
   await page.click('#queueList .row:nth-child(3) .row-main');
   assert.deepEqual((await waitCall(page, (x) => x.ma === 'player_queues/play_index')).args, { queue_id: 'up20', index: 'qi6' });
-  await page.click('#queueList .row:nth-child(2) .icon-btn');
+  // umsortieren: nach unten, nach oben, als Nächstes
+  await page.click('#queueList .row:nth-child(2) [aria-label$="nach unten"]');
+  assert.deepEqual((await waitCall(page, (x) => x.ma === 'player_queues/move_item')).args, { queue_id: 'up20', queue_item_id: 'qi5', pos_shift: 1 });
+  await page.waitForSelector('#queueList .row:nth-child(4) [aria-label$="nach oben"]');
+  await page.click('#queueList .row:nth-child(4) [aria-label$="nach oben"]');
+  assert.deepEqual(lastCall((x) => x.ma === 'player_queues/move_item').args.pos_shift, -1);
+  await page.waitForSelector('#queueList .row:nth-child(5) [aria-label$="als Nächstes"]');
+  await page.click('#queueList .row:nth-child(5) [aria-label$="als Nächstes"]');
+  assert.deepEqual(lastCall((x) => x.ma === 'player_queues/move_item').args, { queue_id: 'up20', queue_item_id: 'qi8', pos_shift: 0 });
+  // einzeln entfernen
+  await page.waitForSelector('#queueList .row:nth-child(2) [aria-label$="aus der Warteschlange entfernen"]');
+  await page.click('#queueList .row:nth-child(2) [aria-label$="aus der Warteschlange entfernen"]');
   assert.deepEqual((await waitCall(page, (x) => x.ma === 'player_queues/delete_item')).args, { queue_id: 'up20', item_id_or_index: 'qi5' });
   await page.waitForFunction(() => document.querySelectorAll('#queueList .row').length === 13);
+  // mehrere auf einmal entfernen
+  mock.state.calls.splice(0);
+  await page.click('#queueSelect');
+  await page.waitForSelector('#selBar:not([hidden])');
+  await page.click('#queueList .row:nth-child(2) .row-main');
+  await page.click('#queueList .row:nth-child(3) .row-check');
+  await page.click('#queueList .row:nth-child(4) .row-main');
+  assert.equal(await page.textContent('#selCount'), '3 ausgewählt');
+  await shot(page, 'desktop-warteschlange-auswahl');
+  await page.click('#selActions .sel-btn:has-text("Entfernen")');
+  await page.waitForFunction(() => document.querySelector('#selBar').hidden);
+  const deleted = mock.state.calls.filter((x) => x.ma === 'player_queues/delete_item').map((x) => x.args.item_id_or_index);
+  assert.equal(deleted.length, 3, 'drei Titel entfernt');
+  await page.waitForFunction(() => document.querySelectorAll('#queueList .row').length === 10);
   await page.keyboard.press('Escape');
 });
 
@@ -368,31 +393,136 @@ await test('„Alle anzeigen“ führt in die passende Bibliotheksansicht', asyn
   assert.equal(await page.textContent('#libTypes .chip.active'), 'Alben');
 });
 
-await test('Album öffnen und einzelnen Titel abspielen', async () => {
+await test('Album öffnen: Titel spielen das Album ab dieser Stelle weiter', async () => {
+  mock.state.calls.splice(0);
   await page.click('#libList .card:has-text("1000 Jahre EAV") .card-hit');
-  await page.waitForSelector('#detail .row:has-text("Woodstock")');
-  assert.equal(await page.$$eval('#detail .row', (r) => r.length), 3);
-  assert.equal(await page.textContent('#detail .row .row-num'), '1');
-  await page.click('#detail .row:has-text("Woodstock") .row-main');
-  const c = await waitCall(page, (x) => x.service === 'play_media' && x.data.media_id === 'apple_music://track/148812351');
-  assert.equal(c.data.media_type, 'track');
-  await page.click('#detail .btn.primary');
-  const all = await waitCall(page, (x) => x.service === 'play_media' && x.data.media_id === 'library://album/4356');
-  assert.equal(all.data.enqueue, 'replace');
-  assert.equal(all.data.media_type, 'album');
+  await page.waitForSelector('#detail .track-row:has-text("Woodstock")');
+  assert.equal(await page.$$eval('#detail .track-row', (r) => r.length), 3);
+  assert.equal(await page.textContent('#detail .track-row .row-num'), '1');
+  assert.match(await page.textContent('#detail .detail-meta-line'), /3 Titel/);
+  await page.click('#detail .track-row:has-text("Woodstock") .row-main');
+  const c = await waitCall(page, (x) => x.ma === 'player_queues/play_media');
+  assert.equal(c.args.media, 'library://album/4356');
+  assert.equal(c.args.start_item, 'library://track/701');
+  assert.equal(c.args.option, 'replace');
+  mock.state.calls.splice(0);
+  await page.click('#detail .play-fab');
+  const all = await waitCall(page, (x) => x.ma === 'player_queues/play_media');
+  assert.deepEqual([all.args.media, all.args.option, all.args.start_item], ['library://album/4356', 'replace', undefined]);
+  await shot(page, 'desktop-album');
   await page.click('#backBtn');
   await page.waitForSelector('#view-library:not([hidden])');
 });
 
-await test('Künstler → Alben → Album (verschachtelt)', async () => {
+await test('Künstler → beliebte Titel und Alben → Album', async () => {
   await page.click('#libTypes .chip:has-text("Künstler")');
   await page.click('#libList .card:has-text("Queen") .card-hit');
+  await page.waitForSelector('#detail .detail-title:text-is("Queen")');
+  await page.waitForSelector('#detail h3:has-text("Beliebt")');
+  assert.equal(await page.$$eval('#detail .track-row', (r) => r.length), 2);
   await page.waitForSelector('#detail .card:has-text("Innuendo")');
   await page.click('#detail .card:has-text("Innuendo") .card-hit');
-  await page.waitForSelector('#detail .detail-title:has-text("Queen - Innuendo")');
-  await page.waitForSelector('#detail .row');
+  await page.waitForSelector('#detail .detail-title:text-is("Innuendo")');
+  await page.waitForSelector('#detail .track-row');
   await page.click('#backBtn');
   await page.waitForSelector('#detail .detail-title:text-is("Queen")');
+  await page.click('#backBtn');
+});
+
+await test('Playlist: mehrere Titel auswählen und in eine neue Playlist legen', async () => {
+  await page.click('#libTypes .chip:has-text("Playlists")');
+  await page.selectOption('#libOrder', 'name');
+  await page.waitForSelector('#libNewPlaylist');
+  await page.click('#libList .card:has-text("Playlist 03") .card-hit');
+  await page.waitForSelector('#detail .track-row:has-text("Erster Titel")');
+  assert.equal(await page.$$eval('#detail .track-row', (r) => r.length), 4, 'Titel kommen in Teilen und werden zusammengesetzt');
+  await page.click('#detail .detail-select');
+  await page.waitForSelector('#selBar:not([hidden])');
+  assert.equal(await page.isVisible('#selActions .sel-btn:has-text("Entfernen")'), false, 'nicht bearbeitbare Playlist: kein Entfernen');
+  await page.click('#detail .track-row:has-text("Erster Titel") .row-main');
+  await page.click('#detail .track-row:has-text("Dritter Titel") .row-check');
+  assert.equal(await page.textContent('#selCount'), '2 ausgewählt');
+  await shot(page, 'desktop-auswahl');
+  await page.click('#selActions .sel-btn:has-text("Zur Playlist")');
+  await page.waitForSelector('#sheetBody .sheet-item:has-text("Neue Playlist")');
+  await page.click('#sheetBody .sheet-item:has-text("Neue Playlist")');
+  await page.fill('#sheetBody input', 'Lieblinge');
+  await page.click('#sheetBody button[type=submit]');
+  const created = await waitCall(page, (x) => x.ma === 'music/playlists/create_playlist');
+  assert.equal(created.args.name, 'Lieblinge');
+  const added = await waitCall(page, (x) => x.ma === 'music/playlists/add_playlist_tracks');
+  assert.deepEqual(added.args, { db_playlist_id: '201', uris: ['library://track/501', 'library://track/503'] });
+  await page.waitForFunction(() => document.querySelector('#selBar').hidden);
+  await page.waitForSelector('#sidePlaylists .side-item:has-text("Lieblinge")');
+  await page.click('#backBtn');
+});
+
+await test('Playlist bearbeiten: Titel hinzufügen, entfernen, Playlist löschen', async () => {
+  await page.click('#sidePlaylists .side-item:has-text("Lieblinge")');
+  await page.waitForSelector('#detail .track-row');
+  assert.equal(await page.$$eval('#detail .track-row', (r) => r.length), 2);
+  // einzelnen Titel über ⋮ in eine andere eigene Playlist legen
+  await page.click('#detail .track-row:first-child .row-more');
+  await page.click('#sheetBody .sheet-item:has-text("Zur Playlist hinzufügen")');
+  await page.click('#sheetBody .sheet-item:has-text("Playlist 02")');
+  assert.deepEqual((await waitCall(page, (x) => x.ma === 'music/playlists/add_playlist_tracks' && x.args.db_playlist_id === '2')).args.uris.length, 1);
+  // mehrere entfernen
+  page.once('dialog', (d) => d.accept());
+  await page.click('#detail .detail-select');
+  await page.click('#selActions .sel-btn:has-text("Alle")');
+  await page.click('#selActions .sel-btn:has-text("Entfernen")');
+  const rm = await waitCall(page, (x) => x.ma === 'music/playlists/remove_playlist_tracks');
+  assert.deepEqual(rm.args, { db_playlist_id: '201', positions_to_remove: [0, 1] });
+  await page.waitForSelector('#detail .empty:has-text("noch leer")');
+  // löschen
+  page.once('dialog', (d) => d.accept());
+  await page.click('#detail .detail-actions [aria-label="Weitere Aktionen"]');
+  await page.click('#sheetBody .sheet-item:has-text("Playlist löschen")');
+  assert.deepEqual((await waitCall(page, (x) => x.ma === 'music/library/remove_item')).args, { media_type: 'playlist', library_item_id: '201' });
+  await page.waitForFunction(() => !/Lieblinge/.test(document.querySelector('#sidePlaylists').textContent));
+});
+
+await test('Songtexte laufen mit, Crossfade und Geschwindigkeit', async () => {
+  await page.click('#miniLyrics');
+  await page.waitForSelector('#lyricsPanel .lyr-line');
+  assert.equal(await page.$$eval('#lyricsPanel .lyr-line', (l) => l.length), 4);
+  await page.waitForSelector('#lyricsPanel .lyr-line.active');
+  assert.ok(await page.$eval('#now', (n) => n.classList.contains('show-lyrics')));
+  await shot(page, 'desktop-songtext');
+  await page.click('#lyricsPanel .lyr-line:nth-child(3)');
+  assert.equal((await waitCall(page, (x) => x.service === 'media_seek')).data.seek_position, 30);
+  await page.click('#lyricsBtn');
+  assert.equal(await page.isVisible('#lyricsPanel'), false);
+  // Crossfade über die Warteschlange
+  await page.click('#queueBtn');
+  await page.waitForSelector('#queueCrossfade');
+  await page.click('#queueCrossfade');
+  assert.equal((await waitCall(page, (x) => x.ma === 'player_queues/crossfade')).args.crossfade_enabled, true);
+  await page.waitForSelector('#queueCrossfade:has-text("Crossfade: an")');
+  await page.keyboard.press('Escape');
+  // Geschwindigkeit nur bei Hörbüchern und Podcasts
+  assert.equal(await page.isVisible('#speedBtn'), false);
+  mock.state.queueMediaType = 'audiobook';
+  await page.click('#nowClose');
+  await page.click('#miniOpen');
+  await page.waitForSelector('#speedBtn:not([hidden])');
+  await page.click('#speedBtn');
+  assert.equal((await waitCall(page, (x) => x.ma === 'player_queues/set_playback_speed')).args.speed, 1.25);
+  await page.waitForFunction(() => document.querySelector('#speedBtn').textContent === '1,25×');
+  mock.state.queueMediaType = 'track';
+  await page.click('#nowClose');
+});
+
+await test('Hörbuch: Kapitel anzeigen und ab Kapitel abspielen', async () => {
+  await page.click('.side-item[data-lib=album]');
+  await page.click('#libTypes .chip:has-text("Hörbücher")');
+  await page.click('#libList .card:has-text("Der kleine Hobbit") .card-hit');
+  await page.waitForSelector('#detail .track-row:has-text("Hammelbraten")');
+  assert.match(await page.textContent('#detail .detail-meta-line'), /3 Kapitel/);
+  mock.state.calls.splice(0);
+  await page.click('#detail .track-row:has-text("Hammelbraten") .row-main');
+  const c = await waitCall(page, (x) => x.ma === 'player_queues/play_media');
+  assert.deepEqual([c.args.media, c.args.start_item], ['library://audiobook/77', '2']);
   await page.click('#backBtn');
 });
 
@@ -548,7 +678,7 @@ await test('Update: veraltete Startdatei im Zwischenspeicher lädt sich selbst n
   await old.context().close();
 });
 
-await test('iPad quer: obere Leiste und Seitenleiste bleiben unter der Statusleiste frei', async () => {
+await test('iPad quer: Seitenleiste und Inhalt unter der Statusleiste, Wiedergabeleiste unten', async () => {
   const pad = await newPage({ ...devices['iPad Pro 11 landscape'], colorScheme: 'dark' });
   // Chromium kennt die Statusleiste nicht; so groß ist sie auf dem iPad in der Home-Bildschirm-App
   await pad.addInitScript(() => document.addEventListener('DOMContentLoaded', () => document.documentElement.style.setProperty('--safe-top', '24px')));
@@ -558,12 +688,13 @@ await test('iPad quer: obere Leiste und Seitenleiste bleiben unter der Statuslei
   await pad.click('#tokenBtn');
   await pad.waitForSelector('#app:not([hidden])');
   await pad.waitForSelector('#mini:not([hidden])');
-  const top = (sel) => pad.$eval(sel, (e) => e.getBoundingClientRect().top);
-  assert.ok(await top('#miniPlay') >= 24, 'Knöpfe der Wiedergabeleiste unter der Statusleiste');
-  assert.ok(await top('#miniOpen') >= 24, 'Titelanzeige unter der Statusleiste');
-  assert.ok(await top('.brand') >= 24, 'Logo der Seitenleiste unter der Statusleiste');
-  const barBottom = await pad.$eval('#mini', (e) => e.getBoundingClientRect().bottom);
-  assert.ok(await top('#pageTitle') >= barBottom, 'Seitentitel nicht von der Wiedergabeleiste verdeckt');
+  const box = (sel) => pad.$eval(sel, (e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; });
+  const vh = pad.viewportSize().height;
+  assert.ok((await box('.brand')).top >= 24, 'Logo der Seitenleiste unter der Statusleiste');
+  assert.ok((await box('#pageTitle')).top >= 24, 'Seitentitel unter der Statusleiste');
+  const bar = await box('#mini');
+  assert.ok(bar.bottom <= vh && bar.top > vh / 2, 'Wiedergabeleiste unten');
+  assert.ok((await box('#miniPlay')).top >= bar.top, 'Knöpfe in der Leiste');
   await shot(pad, 'ipad-quer');
   await pad.context().close();
 });

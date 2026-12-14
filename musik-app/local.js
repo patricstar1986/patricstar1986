@@ -8,7 +8,14 @@
 //      Admin-Konto, funktioniert dafür auch über https und von unterwegs.
 
 const SENDSPIN_PORT = 8927;
-const PRODUCT_NAME = 'Musik-App'; // bewusst NICHT „Web Player“: sonst gibt Music Assistant das Gerät nicht an Home Assistant weiter
+const PRODUCT_NAME = 'Musik-App';
+// Reihenfolge der Tonformate je Qualitätsstufe. Opus ist komprimiert (wenig Daten),
+// FLAC und PCM sind verlustfrei. Safari kann kein FLAC und nimmt dann PCM.
+const CODECS = {
+  sparsam: ['opus', 'flac', 'pcm'],
+  normal: ['opus', 'flac', 'pcm'],
+  verlustfrei: ['flac', 'pcm', 'opus'],
+}; // bewusst NICHT „Web Player“: sonst gibt Music Assistant das Gerät nicht an Home Assistant weiter
 
 export function defaultDeviceName() {
   const ua = navigator.userAgent || '';
@@ -68,7 +75,11 @@ export class LocalPlayer extends EventTarget {
     this.playing = false;
     this.needsUnlock = true;
     this._starting = null;
+    this.codecs = CODECS.normal;
   }
+
+  /** Audioqualität für dieses Gerät: 'sparsam' | 'normal' | 'verlustfrei'. Wirkt beim nächsten Verbinden. */
+  setQuality(q) { this.codecs = CODECS[q] || CODECS.normal; }
 
   get active() { return this.state === 'connecting' || this.state === 'connected'; }
 
@@ -101,7 +112,7 @@ export class LocalPlayer extends EventTarget {
         baseUrl,
         clientName: name,
         productName: PRODUCT_NAME,
-        codecs: ['opus', 'flac', 'pcm'], // was der Browser nicht kann, filtert die Bibliothek selbst heraus
+        codecs: this.codecs, // was der Browser nicht kann, filtert die Bibliothek selbst heraus
         correctionMode: 'quality-local', // einzelnes Gerät: beste Tonqualität statt exaktem Gleichlauf
         requiredLeadTimeMs: 250,
         minBufferMs: 500,

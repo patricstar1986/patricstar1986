@@ -95,7 +95,8 @@ const LIB = {
     { media_type: 'radio', uri: 'tunein://radio/s1', name: 'Antenne Vorarlberg', version: '', image: img('#d60'), favorite: false },
     { media_type: 'radio', uri: 'tunein://radio/s2', name: 'Rock Antenne', version: '', image: img('#a11'), favorite: false },
   ],
-  podcast: [], audiobook: [],
+  podcast: [],
+  audiobook: [{ media_type: 'audiobook', uri: 'library://audiobook/77', name: 'Der kleine Hobbit', version: '', image: img('#7a5'), favorite: false, artists: [{ name: 'J. R. R. Tolkien' }] }],
 };
 
 function browse(id) {
@@ -370,6 +371,32 @@ export function startMock({ port = 8123, quiet = false } = {}) {
     forgotten_albums: [maItem('album', 394, 'Innuendo', { artists: [{ name: 'Queen' }] })],
     leer: [],
   };
+  // --- Vollständige Einträge, Titellisten, Playlists bearbeiten (für die Detailansicht ab 3.0) ---
+  st.plTracks = st.plTracks || {};
+  const mkTrack = (id, name, artist, album, duration = 200) => ({
+    item_id: String(id), provider: 'library', name, version: '', media_type: 'track', uri: `library://track/${id}`, duration,
+    artists: [{ name: artist, media_type: 'artist', uri: 'library://artist/1' }], album: { name: album, media_type: 'album', uri: 'library://album/1' },
+    metadata: { images: [{ type: 'thumb', path: `/t/${id}.jpg`, provider: 'builtin', remotely_accessible: false, proxy_id: `pt${id}` }] },
+  });
+  const plTracks = (id) => {
+    if (!st.plTracks[id]) st.plTracks[id] = [mkTrack(501, 'Erster Titel', 'Band A', 'Album A'), mkTrack(502, 'Zweiter Titel', 'Band B', 'Album B'), mkTrack(503, 'Dritter Titel', 'Band C', 'Album C'), mkTrack(504, 'Vierter Titel', 'Band D', 'Album D')];
+    return st.plTracks[id].map((t, i) => ({ ...t, position: i }));
+  };
+  const parseUri = (uri) => { const m = /^([^:]+):\/\/([a-z_]+)\/(.+)$/.exec(uri || ''); return m ? { prov: m[1], type: m[2], id: m[3] } : null; };
+  const libName = (type, uri) => (LIB[type] || []).find((x) => x.uri === uri);
+  const fullItem = (uri) => {
+    const u = parseUri(uri);
+    if (!u) return null;
+    const known = libName(u.type, uri);
+    const base = { item_id: u.id, provider: u.prov === 'library' ? 'library' : u.prov, uri, media_type: u.type, version: '', favorite: false,
+      name: known?.name || (u.type === 'track' ? `Titel ${u.id}` : `${u.type} ${u.id}`), artists: known?.artists || [],
+      metadata: { images: [{ type: 'thumb', path: `/${u.type}/${u.id}.jpg`, provider: 'builtin', remotely_accessible: false, proxy_id: `p${u.type}${u.id}` }] } };
+    if (u.type === 'playlist') base.is_editable = u.prov === 'library' && (Number(u.id) % 2 === 0 || Number(u.id) >= 200); // selbst angelegte sind immer bearbeitbar
+    if (u.type === 'audiobook') base.metadata.chapters = [{ position: 1, name: 'Eine unerwartete Gesellschaft', start: 0, end: 1500 }, { position: 2, name: 'Hammelbraten', start: 1500, end: 2700 }, { position: 3, name: 'Eine kurze Rast', start: 2700, end: 3600 }];
+    if (u.type === 'track') Object.assign(base, mkTrack(u.id, base.name, 'Test', 'Testalbum'), { uri, provider: base.provider });
+    return base;
+  };
+
   const MA_GENRES = [{ item_id: '7', provider: 'library', name: 'Rock', translation_key: 'rock', media_type: 'genre' }, { item_id: '9', provider: 'library', name: 'Hip Hop', translation_key: 'hip_hop', media_type: 'genre' }];
   const maQueueItem = (i) => ({
     queue_id: 'q', queue_item_id: `qi${i}`, name: `Künstler ${i} - Titel ${i}`, duration: 180 + i, sort_index: i,
@@ -402,7 +429,45 @@ export function startMock({ port = 8123, quiet = false } = {}) {
           ok(all.slice(0, 5), true);
           return ok(all.slice(5));
         }
-        case 'player_queues/get': return ok({ queue_id: a.queue_id, active: true, items: 18, autoplay_enabled: !!st.autoplay?.[a.queue_id], dont_stop_the_music_enabled: !!st.autoplay?.[a.queue_id] });
+        case 'player_queues/get': return ok({
+          queue_id: a.queue_id, active: true, items: 18, autoplay_enabled: !!st.autoplay?.[a.queue_id], dont_stop_the_music_enabled: !!st.autoplay?.[a.queue_id],
+          crossfade_enabled: !!st.crossfade?.[a.queue_id], playback_speed: st.speed?.[a.queue_id] || 1,
+          current_item: { queue_item_id: 'cur', name: 'Aktuell', media_item: { media_type: st.queueMediaType || 'track', uri: 'library://track/18335', item_id: '18335', provider: 'library', name: '50ft Queenie' } },
+        });
+        case 'player_queues/crossfade': st.crossfade = { ...(st.crossfade || {}), [a.queue_id]: a.crossfade_enabled }; return ok(null);
+        case 'player_queues/set_playback_speed': st.speed = { ...(st.speed || {}), [a.queue_id]: a.speed }; return ok(null);
+        case 'player_queues/move_item': return ok(null);
+        case 'player_queues/play_media': return ok(null);
+        case 'music/item_by_uri': { const it = fullItem(a.uri); return it ? ok(it) : ws.send(JSON.stringify({ message_id: msg.message_id, error_code: 404, details: 'Nicht gefunden' })); }
+        case 'music/playlists/playlist_tracks': { const t = plTracks(a.item_id); ok(t.slice(0, 2), true); return ok(t.slice(2)); }
+        case 'music/albums/album_tracks': return ok(['Hereinspaziert', 'Woodstock', 'Afrika'].map((n, i) => ({ ...mkTrack(700 + i, `EAV - ${n}`, 'EAV', '1000 Jahre EAV', 180 + i), track_number: i + 1 })));
+        case 'music/artists/top_tracks': return ok([mkTrack(801, 'Bohemian Rhapsody', 'Queen', 'A Night at the Opera', 355), mkTrack(802, "Don't Stop Me Now", 'Queen', 'Jazz', 209)]);
+        case 'music/artists/artist_albums': return ok([{ ...fullItem('library://album/394'), name: 'Innuendo', artists: [{ name: 'Queen' }] }, { ...fullItem('library://album/1304'), name: 'Hot Space', artists: [{ name: 'Queen' }] }]);
+        case 'music/podcasts/podcast_episodes': return ok([]);
+        case 'music/playlists/library_items': return ok(LIB.playlist.map((p) => fullItem(p.uri)).map((p) => ({ ...p, name: libName('playlist', p.uri)?.name || p.name })));
+        case 'music/playlists/create_playlist': {
+          const id = String(200 + (st.created = (st.created || 0) + 1));
+          LIB.playlist.unshift({ media_type: 'playlist', uri: `library://playlist/${id}`, name: a.name, version: '', image: null, favorite: false, explicit: null });
+          st.plTracks[id] = [];
+          return ok({ ...fullItem(`library://playlist/${id}`), name: a.name, is_editable: true });
+        }
+        case 'music/playlists/add_playlist_tracks': {
+          plTracks(a.db_playlist_id);
+          for (const uri of a.uris) st.plTracks[a.db_playlist_id].push(mkTrack(parseUri(uri)?.id || '0', `Hinzugefügt ${parseUri(uri)?.id}`, 'Test', 'Test'));
+          return ok({ id: 'task' });
+        }
+        case 'music/playlists/remove_playlist_tracks': {
+          const keep = plTracks(a.db_playlist_id).filter((t) => !a.positions_to_remove.includes(t.position));
+          st.plTracks[a.db_playlist_id] = keep.map(({ position, ...t }) => t);
+          return ok({ id: 'task' });
+        }
+        case 'music/library/remove_item': {
+          const i = LIB.playlist.findIndex((p) => p.uri === `library://${a.media_type}/${a.library_item_id}`);
+          if (i >= 0) LIB.playlist.splice(i, 1);
+          return ok(null);
+        }
+        case 'metadata/get_track_lyrics':
+          return ok(st.noLyrics ? [null, null] : ['Erste Zeile\nZweite Zeile', '[00:00.00]Erste Zeile\n[00:05.00]Zweite Zeile\n[00:30.50]Dritte Zeile\n[01:00.00]Vierte Zeile']);
         case 'player_queues/autoplay': st.autoplay = { ...(st.autoplay || {}), [a.queue_id]: a.autoplay_enabled }; return ok(null);
         case 'player_queues/play_index': return ok(null);
         case 'player_queues/delete_item': st.maQueueLength = (st.maQueueLength ?? 18) - 1; return ok(null);

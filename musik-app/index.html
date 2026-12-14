@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#000000">
-  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#121212">
+  <meta name="color-scheme" content="dark">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <!-- „black“: iOS/iPadOS zeichnet die Statusleiste selbst und die App beginnt darunter.
@@ -15,7 +15,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/icon-180.png">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=2.3.3">
+  <link rel="stylesheet" href="style.css?v=3.0.0">
   <title>Musik</title>
 </head>
 <body>
@@ -70,10 +70,18 @@
         <button class="side-item" data-lib="artist"><span class="ico small" data-icon="artist"></span><span>Künstler</span></button>
         <button class="side-item" data-lib="album"><span class="ico small" data-icon="album"></span><span>Alben</span></button>
         <button class="side-item" data-lib="track"><span class="ico small" data-icon="note"></span><span>Titel</span></button>
-        <button id="sidePlaylistsToggle" class="side-label" aria-expanded="true" aria-controls="sidePlaylistsWrap">
-          <span>Playlists</span><span class="ico small" data-icon="down"></span>
-        </button>
+        <div class="side-label-row">
+          <button id="sidePlaylistsToggle" class="side-label" aria-expanded="true" aria-controls="sidePlaylistsWrap">
+            <span>Playlists</span><span class="ico small" data-icon="down"></span>
+          </button>
+          <button id="newPlaylistBtn" class="icon-btn side-add" aria-label="Neue Playlist anlegen" title="Neue Playlist"><span class="ico small" data-icon="add"></span></button>
+        </div>
         <div id="sidePlaylistsWrap">
+          <select id="sidePlaylistSort" class="side-sort" aria-label="Playlists sortieren">
+            <option value="name">Alphabetisch</option>
+            <option value="last_played_desc">Zuletzt gespielt</option>
+            <option value="timestamp_added_desc">Zuletzt hinzugefügt</option>
+          </select>
           <button class="side-item" data-lib="playlist"><span class="ico small" data-icon="grid"></span><span>Alle Playlists</span></button>
           <div id="sidePlaylists"></div>
         </div>
@@ -153,17 +161,29 @@
           <span id="miniSub" class="mini-sub"></span>
         </span>
       </button>
-      <button id="miniShuffle" class="icon-btn side-only mini-ctl" aria-label="Zufallswiedergabe"><span class="ico small" data-icon="shuffle"></span></button>
-      <button id="miniPrev" class="icon-btn side-only mini-ctl" aria-label="Zurück"><span class="ico" data-icon="prev"></span></button>
-      <button id="miniPlay" class="icon-btn mini-ctl" aria-label="Wiedergabe/Pause"><span class="ico" data-icon="play"></span></button>
-      <button id="miniNext" class="icon-btn mini-next mini-ctl" aria-label="Weiter"><span class="ico" data-icon="next"></span></button>
-      <button id="miniRepeat" class="icon-btn side-only mini-ctl" aria-label="Wiederholen"><span class="ico small" data-icon="repeat"></span></button>
-      <span class="side-only mini-vol">
-        <span class="ico small" data-icon="volume"></span>
-        <input id="miniVolume" type="range" min="0" max="100" step="1" value="0" aria-label="Lautstärke">
-      </span>
-      <button id="miniDevice" class="icon-btn mini-right" aria-label="Wiedergabegerät wählen"><span class="ico" data-icon="speaker"></span></button>
-      <button id="miniQueue" class="icon-btn side-only mini-right" aria-label="Warteschlange"><span class="ico" data-icon="queue"></span></button>
+      <div class="mini-center">
+        <div class="mini-ctls">
+          <button id="miniShuffle" class="icon-btn side-only mini-ctl" aria-label="Zufallswiedergabe"><span class="ico small" data-icon="shuffle"></span></button>
+          <button id="miniPrev" class="icon-btn side-only mini-ctl" aria-label="Zurück"><span class="ico" data-icon="prev"></span></button>
+          <button id="miniPlay" class="icon-btn mini-ctl mini-play" aria-label="Wiedergabe/Pause"><span class="ico" data-icon="play"></span></button>
+          <button id="miniNext" class="icon-btn mini-next mini-ctl" aria-label="Weiter"><span class="ico" data-icon="next"></span></button>
+          <button id="miniRepeat" class="icon-btn side-only mini-ctl" aria-label="Wiederholen"><span class="ico small" data-icon="repeat"></span></button>
+        </div>
+        <div class="side-only mini-seek">
+          <span id="miniPos" class="mini-time">–:––</span>
+          <div id="miniBar" class="mini-bar" role="slider" aria-label="Wiedergabeposition" tabindex="0"><div id="miniBarFill" class="mini-bar-fill"></div></div>
+          <span id="miniDur" class="mini-time">–:––</span>
+        </div>
+      </div>
+      <div class="mini-extras">
+        <button id="miniLyrics" class="icon-btn side-only" aria-label="Songtext"><span class="ico small" data-icon="lyrics"></span></button>
+        <button id="miniQueue" class="icon-btn side-only" aria-label="Warteschlange"><span class="ico small" data-icon="queue"></span></button>
+        <button id="miniDevice" class="icon-btn" aria-label="Wiedergabegerät wählen"><span class="ico" data-icon="speaker"></span></button>
+        <span class="side-only mini-vol">
+          <span class="ico small" data-icon="volume"></span>
+          <input id="miniVolume" type="range" min="0" max="100" step="1" value="0" aria-label="Lautstärke">
+        </span>
+      </div>
       <div id="miniProgress" class="mini-progress"></div>
     </div>
   </div>
@@ -186,6 +206,7 @@
           <img id="nowArt" class="now-art" alt="" hidden>
           <div id="nowArtPh" class="now-art placeholder"><span class="ico huge" data-icon="note"></span></div>
         </div>
+        <div id="lyricsPanel" class="lyrics-panel" hidden aria-live="off"></div>
 
         <div class="now-info">
           <div class="now-text">
@@ -222,6 +243,8 @@
             <button id="nowDeviceBtn" class="foot-btn"><span class="ico small" data-icon="speaker"></span><span id="nowDeviceBtnText">Geräte</span></button>
             <button id="powerBtn" class="icon-btn" aria-label="Ein/Aus" hidden><span class="ico" data-icon="power"></span></button>
             <button id="autoplayBtn" class="icon-btn" aria-label="Autoplay" hidden><span class="ico" data-icon="infinity"></span></button>
+            <button id="speedBtn" class="speed-btn" aria-label="Wiedergabegeschwindigkeit" hidden>1×</button>
+            <button id="lyricsBtn" class="icon-btn" aria-label="Songtext anzeigen" aria-pressed="false"><span class="ico" data-icon="lyrics"></span></button>
             <button id="queueBtn" class="foot-btn"><span class="ico small" data-icon="queue"></span><span>Warteschlange</span></button>
           </div>
         </div>
@@ -237,8 +260,14 @@
     <div id="sheetBody"></div>
   </div>
 
+  <!-- Mehrfachauswahl (Titel in Listen, Warteschlange) -->
+  <div id="selBar" class="sel-bar" role="toolbar" aria-label="Auswahl" hidden>
+    <span id="selCount" class="sel-count"></span>
+    <div id="selActions" class="sel-actions"></div>
+  </div>
+
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-  <script type="module" src="app.js?v=2.3.3"></script>
+  <script type="module" src="app.js?v=3.0.0"></script>
 </body>
 </html>

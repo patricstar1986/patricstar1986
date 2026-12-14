@@ -5,7 +5,7 @@ Commit-Kennung wieder herunterladen und einspielen.
 
 | Datum | Version | Commit | Hinweis |
 |---|---|---|---|
-| 14.12.2026 | Musik-App 2.3.3, Windows-App 1.0.1 | `d78089c0f317099125672aa54e543580c4ee750b` | Stand vor dem nächsten Update |
+| 14.12.2026 | Musik-App 2.3.3, Windows-App 1.0.1 | `d78089c0f317099125672aa54e543580c4ee750b` | Stand vor dem Neubau 3.0 (Spotify-Stil) |
 
 ## Einen gesicherten Stand wieder einspielen
 

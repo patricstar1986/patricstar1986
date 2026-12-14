@@ -8,36 +8,45 @@ Home Assistant heraus.
 Der Aufbau folgt dem, was man von Musik-Apps kennt: unten eine schwebende Leiste mit **Startseite / Radio / Mediathek / Suchen**,
 darüber der Mini-Player, und ein Tipp darauf öffnet die große Wiedergabe-Ansicht.
 
+## Neu in 3.0: Design im Spotify-Stil
+
+Dunkles Design mit grünem Akzent. Am PC: Seitenleiste mit deiner Bibliothek, Inhalt als
+abgerundete Fläche, Wiedergabeleiste unten mit Fortschrittsbalken. Am Handy: kompakte Kacheln
+oben auf der Startseite, Mini-Player über der Leiste unten.
+
+**Die Sicherung des vorherigen Stands (2.3.3)** und wie du zurückkommst, steht in
+[`SICHERUNGEN.md`](SICHERUNGEN.md).
+
 ## Funktionen
 
-- **Startseite:** große Kacheln und Reihen. Mit direktem Draht zu Music Assistant (siehe unten) kommen
-  die **Empfehlungen deiner Musikdienste** und Reihen wie „Zuletzt gespielt“ oder „Vergessene Alben“ dazu.
-  Außerdem „Neueste Alben“ (nach Erscheinungsjahr, aus deiner Mediathek) und Radiosender.
-- **Stöbern:** In „Suchen“ (am PC: „Entdecken“) stehen Kacheln für Musikrichtungen. Ein Tipp zeigt
-  Playlists, Beispiel-Interpreten und Alben dazu, von deinen Musikdiensten und aus deiner Mediathek.
-- **Radio:** eigener Bereich mit deinen Sendern.
-- **Suchen** in der Mediathek und bei deinen Musikdiensten, auf Wunsch nur in der Mediathek.
-- **Mediathek:** Playlists, Alben, Künstler, Titel, Radio, Podcasts und Hörbücher. Mit Filter,
-  Sortierung und Favoriten. Alben und Playlists zeigen ihre Titel, Künstler ihre Alben.
-- **Wiedergabe-Ansicht:** Cover, Fortschritt (antippen zum Springen), Wiedergabe/Pause,
-  Zurück/Weiter, Zufall, Wiederholen, Lautstärke und Stumm.
-- **Geräte:** Lautsprecher wählen, laufende Musik auf ein anderes Gerät mitnehmen,
-  mehrere Lautsprecher **gruppieren** (mit Lautstärke je Raum).
-- **Dieses Gerät:** Das Handy bzw. der PC wird selbst zum Lautsprecher (siehe unten).
-- **Warteschlange:** mit direktem Draht zu Music Assistant die ganze Liste (Titel anspringen, entfernen),
-  sonst aktueller und nächster Titel. Dazu Zufall und Leeren.
-- **Autoplay (∞):** Wenn die Warteschlange zu Ende ist, spielt Music Assistant passende Titel weiter.
-  Der Knopf sitzt in der Wiedergabe-Ansicht und in der Warteschlange (nur mit direktem Draht).
-- **Reihen blättern:** Am PC erscheinen an jeder Reihe Pfeile links und rechts, sobald die Maus darüber ist.
-- **Am PC** (breites Fenster): Seitenleiste mit Suche, Mediathek und deinen Playlists, Wiedergabeleiste oben.
-- **Abspielen-Optionen** (⋮): Jetzt abspielen, Warteschlange ersetzen, Als Nächstes,
-  Zur Warteschlange hinzufügen, Radio starten.
-- Die Verbindung wird automatisch wiederhergestellt, z. B. nach dem Entsperren des iPhones.
-- Die App passt sich dem hellen bzw. dunklen Modus des Geräts an.
+- **Startseite, Radio, Mediathek, Suchen** wie bisher, im neuen Design.
+- **Titellisten** für Alben, Playlists und Künstler (beliebte Titel und Alben). Ein Tipp auf einen
+  Titel spielt das Album bzw. die Playlist ab dieser Stelle.
+- **Mehrfachauswahl:** In Alben und Playlists über das Auswahl-Symbol mehrere Titel markieren und dann
+  abspielen, als Nächstes einreihen, zur Warteschlange oder zu einer Playlist hinzufügen.
+- **Playlists:** neue Playlist anlegen (am PC mit ＋ in der Seitenleiste, am Handy in der Mediathek),
+  Titel hinzufügen (⋮ → „Zur Playlist hinzufügen“ oder per Mehrfachauswahl), Titel entfernen
+  (auch mehrere auf einmal) und eigene Playlists löschen. Die Playlists in der Seitenleiste lassen sich
+  sortieren (alphabetisch, zuletzt gespielt, zuletzt hinzugefügt).
+- **Warteschlange:** Titel nach oben/unten schieben oder direkt als Nächstes, einzeln oder mehrere auf
+  einmal entfernen, Titel anspringen, Zufall, Autoplay, Crossfade, Leeren.
+- **Songtexte**, wenn möglich mitlaufend: in der Wiedergabe-Ansicht über das Songtext-Symbol. Ein Tipp
+  auf eine Zeile springt an diese Stelle. Voraussetzung: In Music Assistant ist ein Songtext-Anbieter
+  (LRCLIB für mitlaufende Texte oder Genius) eingeschaltet.
+- **Crossfade** (Übergänge zwischen Titeln) je Gerät, in der Warteschlange oder im ⋮-Menü.
+- **Audioqualität** für „Dieses Gerät“: normal (komprimiert) oder verlustfrei (FLAC/PCM), in den
+  Einstellungen. Welche Qualität dein Musikdienst überhaupt liefert, bestimmt Music Assistant.
+- **Podcasts und Hörbücher:** Fortschritt („Weiterhören“ auf der Startseite), Wiedergabegeschwindigkeit
+  (0,75× bis 2×, Knopf in der Wiedergabe-Ansicht) und bei Hörbüchern die Kapitel zum Anspringen.
+- **Geräte:** „Dieses Gerät“ ist beim Start automatisch gewählt; andere Lautsprecher, Gruppieren,
+  Wiedergabe mitnehmen wie bisher.
+- **Teilen** von Titeln (Name und Interpret) über das Teilen-Menü des Geräts.
 
-Die App spricht nur mit deinem Home Assistant und deinem Music Assistant. Es werden keine
-Daten an andere Server geschickt. Ausnahme: Cover-Bilder, die der Music Assistant als
-Internet-Adresse liefert (z. B. von Apple Music), lädt das Gerät direkt von dort.
+Fast alles Neue braucht den **direkten Draht zu Music Assistant** (Admin-Konto, App aus Home Assistant
+geöffnet), siehe unten. Ohne ihn läuft die App mit den Grundfunktionen wie bisher.
+
+**Nicht möglich** (Web-App bzw. Music Assistant bieten es nicht): Offline-Downloads, CarPlay und
+Android Auto, Reihenfolge der Titel innerhalb einer Playlist ändern, Songinfos wie Songwriter und Samples.
 
 ## Installation (ca. 5 Minuten)
 
