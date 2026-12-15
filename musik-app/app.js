@@ -3179,8 +3179,9 @@ const AI_COUNTS = [15, 25, 40, 60, 100];
 // Home Assistant begrenzt die Länge einer Antwort von Claude (Voreinstellung der Anthropic-Integration:
 // 3000 Tokens) und meldet einen Fehler, wenn sie nicht reicht. Deshalb fragt die App höchstens AI_CHUNK
 // Titel auf einmal an und holt größere Playlists in mehreren Teilen. Reicht es trotzdem nicht, werden
-// die Teile kleiner.
-const AI_CHUNK = 40;
+// die Teile kleiner. Gemessen an echten Antworten: rund 60 Zeichen je Titel, 50 Titel bleiben also
+// auch bei langen Titeln deutlich unter der Grenze.
+const AI_CHUNK = 50;
 const AI_CHUNK_MIN = 10;
 S.ai = { prompt: '', count: 25, useTaste: true, result: null, busy: false, status: null, req: 0 };
 
@@ -3496,7 +3497,7 @@ function renderAi(item) {
         count,
         ingress.possible ? el('label', { class: 'check' }, taste, 'Meinen Geschmack berücksichtigen') : null,
         go),
-      el('p', { class: 'hint' }, `Läuft über „${entity}“ in Home Assistant, also über dein Anthropic-Konto. Jede Anfrage verbraucht dort etwas Guthaben. Mehr als ${AI_CHUNK} Titel fragt die App in mehreren Teilen an (100 Titel sind 3 Anfragen); das dauert länger und kostet entsprechend mehr.`),
+      el('p', { class: 'hint' }, `Läuft über „${entity}“ in Home Assistant, also über dein Anthropic-Konto. Jede Anfrage verbraucht dort etwas Guthaben. Mehr als ${AI_CHUNK} Titel fragt die App in zwei Teilen an; das dauert länger und kostet entsprechend mehr.`),
       status)
       : el('div', { class: 'empty' },
         el('p', {}, 'In Home Assistant ist keine KI-Aufgabe (ai_task) eingerichtet.'),

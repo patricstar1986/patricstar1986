@@ -735,16 +735,18 @@ await test('KI-Playlist mit 100 Titeln: Anfrage in Teilen, Abspielen in Portione
   mock.state.calls.splice(0);
   await page.click('#aiGo');
   await rowCount(98);
-  // drei Anfragen, jede kennt die bisherigen Titel
-  assert.deepEqual(aiCalls().map(ask), [34, 33, 33]);
-  const [first, second, third] = aiCalls().map((c) => c.data.instructions);
-  assert.match(first, /Anzahl: genau 34 Titel\./);
+  // zwei Anfragen, die zweite kennt die bisherigen Titel
+  assert.deepEqual(aiCalls().map(ask), [50, 50]);
+  const [first, second] = aiCalls().map((c) => c.data.instructions);
+  assert.match(first, /Anzahl: genau 50 Titel\./);
   assert.doesNotMatch(first, /Schon vorhanden/);
-  assert.match(second, /Die Playlist hat schon 34 Titel/);
+  assert.match(first, /"name": /, 'die erste Anfrage fragt auch nach dem Namen');
+  assert.match(second, /Die Playlist hat schon 50 Titel/);
+  assert.match(second, /Ergänze genau 50 weitere Titel/);
   assert.match(second, /Schon vorhanden: Band 1 – Lied 1; Band 2 – Lied 2; /);
+  assert.match(second, /Band 50 – Lied 50$/m);
   assert.match(second, /auch keinen der schon vorhandenen/);
-  assert.match(third, /Die Playlist hat schon 67 Titel/);
-  assert.match(third, /Band 67 – Lied 67$/m);
+  assert.doesNotMatch(second, /"name": /);
   assert.equal(await page.textContent('#aiResult .section-title'), 'Große Playlist');
   assert.match(await page.textContent('#aiResult .ai-result-head'), /98 von 100 vorgeschlagenen Titeln gefunden/);
   assert.match(await page.textContent('#aiResult .ai-missing summary'), /Nicht gefunden \(2\)/);

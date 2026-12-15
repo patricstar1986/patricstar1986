@@ -20,8 +20,8 @@ werden (Titel und Künstler müssen passen), stehen unter „Nicht gefunden“.
   Startseite bei den Knöpfen oben.
 - Optional fließt dein Geschmack (Lieblingskünstler und -richtungen, Ausgeblendetes) als Hinweis ein.
 - Anzahl: 15, 25, 40, 60 oder 100 Titel (seit 3.2.1). Home Assistant begrenzt die Länge einer Antwort von
-  Claude, deshalb fragt die App mehr als 40 Titel in mehreren Teilen an (60 Titel = 2 Anfragen,
-  100 Titel = 3 Anfragen). Das dauert länger und kostet entsprechend mehr.
+  Claude, deshalb fragt die App mehr als 50 Titel in zwei Teilen an (60 Titel = 2 × 30, 100 Titel = 2 × 50).
+  Das dauert länger und kostet entsprechend mehr.
 - Lange Listen (ab 16 Titeln) startet die App in Portionen: Die ersten Titel spielen sofort, der Rest wird
   in den folgenden Sekunden an die Warteschlange angehängt. Dafür muss die App so lange geöffnet bleiben
   (bei 100 neuen Titeln etwa eine Minute).
