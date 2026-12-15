@@ -44,6 +44,14 @@ const waitCall = async (page, pred) => {
   for (let i = 0; i < 60; i++) { const c = lastCall(pred); if (c) return c; await page.waitForTimeout(50); }
   throw new Error('Aufruf nicht gesehen');
 };
+/** Wiedergabe-Anfragen an Music Assistant; lange Listen schickt die App in Portionen – warten, bis alle Titel da sind */
+const playList = () => mock.state.calls.filter((c) => c.ma === 'player_queues/play_media');
+const mediaCount = (calls) => calls.reduce((n, c) => n + [].concat(c.args.media).length, 0);
+const playCalls = async (page, total) => {
+  for (let i = 0; i < 160 && mediaCount(playList()) < total; i++) await page.waitForTimeout(50);
+  assert.equal(mediaCount(playList()), total, 'alle Titel sind bei Music Assistant angekommen');
+  return playList();
+};
 const IGNORED = /broken\.jpg|ERR_CONNECTION_REFUSED|ERR_UNSAFE_PORT|ERR_TUNNEL_CONNECTION_FAILED|ERR_NAME_NOT_RESOLVED|example\.invalid|:8927\/sendspin/;
 
 async function newPage(opts = { viewport: { width: 1280, height: 860 } }) {
@@ -549,13 +557,13 @@ await test('Für dich: Tageszeit-Mix, Künstler-Mixe, Stimmungen, Musikrichtunge
   await shot(page, 'desktop-mix');
   mock.state.calls.splice(0);
   await page.click('#detail .track-row:has-text("Rock-Titel 2") .row-main');
-  let c = await waitCall(page, (x) => x.ma === 'player_queues/play_media');
-  assert.equal(c.args.media[0], 'library://track/701', 'ab dem angeklickten Titel');
-  assert.equal(c.args.media.length, rows.length, 'der ganze Mix bleibt in der Warteschlange');
+  let plays = await playCalls(page, rows.length); // der ganze Mix bleibt in der Warteschlange
+  assert.equal(plays[0].args.media[0], 'library://track/701', 'ab dem angeklickten Titel');
+  assert.equal(plays[0].args.option, 'replace');
   mock.state.calls.splice(0);
   await page.click('#detail .detail-actions .big-ico[aria-label="Zufällig abspielen"]');
-  c = await waitCall(page, (x) => x.ma === 'player_queues/play_media');
-  assert.equal(c.args.shuffle, true);
+  plays = await playCalls(page, rows.length);
+  assert.equal(plays[0].args.shuffle, true);
   await page.click('#detail .detail-actions .btn:has-text("Als Playlist speichern")');
   assert.equal(await page.inputValue('#sheetBody input'), 'Queen Mix', 'Name des Mixes ist vorgeschlagen');
   await page.fill('#sheetBody input', 'Mein Mix');
@@ -711,6 +719,111 @@ await test('KI-Playlist: Wunsch eingeben, Titel finden, abspielen, speichern', a
   await page.click('#aiGo');
   await page.waitForSelector('#aiStatus:has-text("Die Antwort der KI enthielt keine Titel")');
   mock.state.aiReply = undefined;
+  await page.click('.tab[data-tab=home]');
+});
+
+await test('KI-Playlist mit 100 Titeln: Anfrage in Teilen, Abspielen in Portionen', async () => {
+  const ask = (c) => Number(/genau (\d+) (?:weitere )?Titel/.exec(c.data.instructions)[1]);
+  const aiCalls = () => mock.state.calls.filter((c) => c.domain === 'ai_task');
+  const rowCount = (n) => page.waitForFunction((k) => document.querySelectorAll('#aiResult .track-row').length === k && !document.querySelector('#aiGo').disabled, n, { timeout: 30000 });
+  mock.state.aiBig = true;
+  await page.click('#sideAi');
+  await page.waitForSelector('#aiPrompt');
+  await page.fill('#aiPrompt', 'Die größten Hits der 80er');
+  assert.deepEqual(await page.$$eval('.ai-options select option', (o) => o.map((x) => x.value)), ['15', '25', '40', '60', '100']);
+  await page.selectOption('.ai-options select', '100');
+  mock.state.calls.splice(0);
+  await page.click('#aiGo');
+  await rowCount(98);
+  // drei Anfragen, jede kennt die bisherigen Titel
+  assert.deepEqual(aiCalls().map(ask), [34, 33, 33]);
+  const [first, second, third] = aiCalls().map((c) => c.data.instructions);
+  assert.match(first, /Anzahl: genau 34 Titel\./);
+  assert.doesNotMatch(first, /Schon vorhanden/);
+  assert.match(second, /Die Playlist hat schon 34 Titel/);
+  assert.match(second, /Schon vorhanden: Band 1 – Lied 1; Band 2 – Lied 2; /);
+  assert.match(second, /auch keinen der schon vorhandenen/);
+  assert.match(third, /Die Playlist hat schon 67 Titel/);
+  assert.match(third, /Band 67 – Lied 67$/m);
+  assert.equal(await page.textContent('#aiResult .section-title'), 'Große Playlist');
+  assert.match(await page.textContent('#aiResult .ai-result-head'), /98 von 100 vorgeschlagenen Titeln gefunden/);
+  assert.match(await page.textContent('#aiResult .ai-missing summary'), /Nicht gefunden \(2\)/);
+  assert.equal(await page.$('#aiResult .ai-note'), null, 'kein Hinweis, wenn alles geliefert wurde');
+  await shot(page, 'desktop-ki-playlist-100');
+
+  // Abspielen: erst wenige Titel (die Musik startet sofort), der Rest wird in Portionen angehängt
+  const uris = Array.from({ length: 100 }, (_, i) => i + 1).filter((n) => n % 50).map((n) => `apple_music://track/big${n}`);
+  mock.state.calls.splice(0);
+  await page.click('#aiResult .play-fab');
+  let plays = await playCalls(page, 98);
+  assert.deepEqual(plays.map((c) => [c.args.option, c.args.media.length]), [['replace', 5], ['add', 20], ['add', 20], ['add', 20], ['add', 20], ['add', 13]]);
+  assert.deepEqual(plays.flatMap((c) => c.args.media), uris, 'Reihenfolge bleibt erhalten');
+  assert.ok(plays.slice(1).every((c) => c.args.shuffle === undefined));
+
+  // Zufällig: gemischte Reihenfolge, Zufall an der ersten Anfrage
+  mock.state.calls.splice(0);
+  await page.click('#aiResult .big-ico[aria-label="Zufällig abspielen"]');
+  plays = await playCalls(page, 98);
+  assert.deepEqual([plays[0].args.option, plays[0].args.shuffle, plays[0].args.media.length], ['replace', true, 5]);
+  assert.deepEqual([...plays.flatMap((c) => c.args.media)].sort(), [...uris].sort(), 'jeder Titel genau einmal');
+
+  // Zur Warteschlange: alles wird angehängt, nichts ersetzt
+  mock.state.calls.splice(0);
+  await page.click('#aiResult .big-ico[aria-label="Zur Warteschlange hinzufügen"]');
+  plays = await playCalls(page, 98);
+  assert.ok(plays.every((c) => c.args.option === 'add'));
+  assert.deepEqual(plays.flatMap((c) => c.args.media), uris);
+
+  // Wird währenddessen etwas anderes gestartet, hängt die App den Rest der alten Liste nicht mehr an
+  mock.state.playDelay = 150;
+  mock.state.calls.splice(0);
+  await page.click('#aiResult .play-fab');
+  await waitCall(page, (x) => x.ma === 'player_queues/play_media' && x.args.option === 'add');
+  await page.locator('#aiResult .track-row').nth(2).locator('.row-main').click();
+  const lastStart = () => playList().map((c) => c.args.option).lastIndexOf('replace');
+  for (let i = 0; i < 200 && !(lastStart() > 0 && mediaCount(playList().slice(lastStart())) === 98); i++) await page.waitForTimeout(50);
+  assert.ok(lastStart() > 0, 'zweiter Start gesehen');
+  assert.ok(mediaCount(playList().slice(0, lastStart())) < 98, 'die erste Liste wurde nicht zu Ende angehängt');
+  const second98 = playList().slice(lastStart()).flatMap((c) => c.args.media);
+  assert.deepEqual(second98, [...uris.slice(2), ...uris.slice(0, 2)], 'die neue Liste vollständig, ab dem angeklickten Titel');
+  mock.state.playDelay = 0;
+
+  // Speichern: alle Titel in die neue Playlist
+  mock.state.calls.splice(0);
+  await page.click('#aiResult .btn:has-text("Als Playlist speichern")');
+  await page.click('#sheetBody .btn:has-text("Anlegen")');
+  const saved = await waitCall(page, (x) => x.ma === 'music/playlists/add_playlist_tracks');
+  assert.equal(saved.args.uris.length, 98);
+
+  // Antwort länger als in Home Assistant erlaubt: derselbe Teil wird kleiner noch einmal angefragt
+  mock.state.aiMaxTitles = 20;
+  await page.selectOption('.ai-options select', '40');
+  mock.state.calls.splice(0);
+  await page.click('#aiGo');
+  await rowCount(40);
+  assert.deepEqual(aiCalls().map(ask), [40, 20, 20]);
+  assert.match(await page.textContent('#aiResult .ai-result-head'), /40 von 40 vorgeschlagenen Titeln gefunden/);
+
+  // Reicht auch der kleinste Teil nicht: verständliche Meldung statt des englischen Fehlertexts
+  mock.state.aiMaxTitles = 5;
+  await page.selectOption('.ai-options select', '15');
+  mock.state.calls.splice(0);
+  await page.click('#aiGo');
+  await page.waitForSelector('#aiStatus:has-text("schneidet die Antwort von Claude zu früh ab")');
+  assert.deepEqual(aiCalls().map(ask), [15, 8]);
+  mock.state.aiMaxTitles = 0;
+
+  // Ein späterer Teil schlägt fehl: die bisherigen Titel bleiben, mit Hinweis
+  mock.state.aiFailFrom = 30;
+  await page.selectOption('.ai-options select', '60');
+  mock.state.calls.splice(0);
+  await page.click('#aiGo');
+  await rowCount(30);
+  assert.deepEqual(aiCalls().map(ask), [30, 30]);
+  assert.match(await page.textContent('#aiResult .ai-note'), /Claude hat nur 30 von 60 Titeln geliefert.*Anthropic ist gerade nicht erreichbar/);
+  mock.state.aiFailFrom = 0;
+  mock.state.aiBig = false;
+  await page.selectOption('.ai-options select', '25');
   await page.click('.tab[data-tab=home]');
 });
 

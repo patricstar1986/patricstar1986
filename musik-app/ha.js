@@ -239,6 +239,7 @@ export class HAConnection extends EventTarget {
 function haError(err) {
   const e = new Error((err && err.message) || 'Unbekannter Fehler von Home Assistant');
   e.code = err && err.code;
+  e.key = err && err.translation_key; // z. B. „response_max_tokens“ bei der KI-Aufgabe von Anthropic
   return e;
 }
 

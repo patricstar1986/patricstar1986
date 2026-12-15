@@ -149,6 +149,16 @@ export function startMock({ port = 8123, quiet = false } = {}) {
     log('call_service', domain, service, JSON.stringify(d), JSON.stringify(target || {}));
     const id = target?.entity_id;
     const p = st.states[id];
+    if (domain === 'ai_task' && service === 'generate_data' && st.aiBig) {
+      // große Playlist: genau so viele Titel wie verlangt, fortlaufend nummeriert (Band 1 – Lied 1, …)
+      const ask = Number(/genau (\d+) (?:weitere )?Titel/.exec(d.instructions)?.[1] || 0);
+      const have = /Schon vorhanden: (.*)/.exec(d.instructions)?.[1].split('; ').length || 0;
+      // wie die Anthropic-Integration, wenn die Antwort länger wäre als dort eingestellt
+      if (st.aiMaxTitles && ask > st.aiMaxTitles) throw Object.assign(new Error('Claude reached the output token limit before completing the response.'), { key: 'response_max_tokens' });
+      if (st.aiFailFrom && have >= st.aiFailFrom) throw new Error('Anthropic ist gerade nicht erreichbar');
+      const tracks = Array.from({ length: ask }, (_, i) => ({ artist: `Band ${have + i + 1}`, title: `Lied ${have + i + 1}` }));
+      return { conversation_id: 'c1', data: JSON.stringify(have ? { tracks } : { name: 'Große Playlist', tracks }) };
+    }
     if (domain === 'ai_task' && service === 'generate_data') {
       // wie Claude: JSON im Codeblock, mit Text davor (die App muss das herauslesen)
       const data = st.aiReply ?? `Gern! Hier ist deine Playlist:\n\`\`\`json\n${JSON.stringify({ name: 'Italienischer Kochabend',
@@ -157,6 +167,13 @@ export function startMock({ port = 8123, quiet = false } = {}) {
     }
     if (domain === 'music_assistant') {
       if (service === 'search' && Array.isArray(d.media_type) && d.media_type.length === 1 && d.media_type[0] === 'track') {
+        const big = /^Band (\d+) Lied \1$/.exec(d.name);
+        if (big) {
+          const n = Number(big[1]);
+          const tracks = n % 50 === 0 ? [] : [{ media_type: 'track', uri: `apple_music://track/big${n}`, name: `Lied ${n}`, version: '', image: img('#3a7'), favorite: false,
+            artists: [{ name: `Band ${n}` }], album: { name: `Album ${n}` }, duration: 180 }];
+          return { artists: [], albums: [], tracks, playlists: [], radio: [], audiobooks: [], podcasts: [] };
+        }
         // Titelsuche der KI-Playlist: bekannte Titel finden, zuerst eine Coverversion als Falle
         const hit = AI_SONGS.findIndex(([artist, title]) => d.name === `${artist} ${title}`);
         if (hit >= 0 && !AI_SONGS[hit][0].startsWith('Unbekannt')) {
@@ -360,7 +377,11 @@ export function startMock({ port = 8123, quiet = false } = {}) {
           if (msg.domain === 'music_assistant' && ['get_library', 'search'].includes(msg.service) && msg.service_data?.config_entry_id !== ENTRY_ID) {
             return fail('service_validation_error', 'Config entry not found');
           }
-          const response = handleService(msg);
+          let response;
+          try { response = handleService(msg); } catch (e) {
+            return ws.send(JSON.stringify({ id: msg.id, type: 'result', success: false,
+              error: { code: 'home_assistant_error', message: e.message, ...(e.key ? { translation_key: e.key, translation_domain: 'anthropic' } : {}) } }));
+          }
           return reply({ context: { id: 'ctx' }, ...(msg.return_response ? { response } : {}) });
         }
         default: return fail('unknown_command', 'Unknown command.');
@@ -487,7 +508,7 @@ export function startMock({ port = 8123, quiet = false } = {}) {
         case 'player_queues/crossfade': st.crossfade = { ...(st.crossfade || {}), [a.queue_id]: a.crossfade_enabled }; return ok(null);
         case 'player_queues/set_playback_speed': st.speed = { ...(st.speed || {}), [a.queue_id]: a.speed }; return ok(null);
         case 'player_queues/move_item': return ok(null);
-        case 'player_queues/play_media': return ok(null);
+        case 'player_queues/play_media': return st.playDelay ? setTimeout(() => ok(null), st.playDelay) : ok(null);
         case 'music/item_by_uri': { const it = fullItem(a.uri); return it ? ok(it) : ws.send(JSON.stringify({ message_id: msg.message_id, error_code: 404, details: 'Nicht gefunden' })); }
         case 'music/playlists/playlist_tracks': { const t = plTracks(a.item_id); ok(t.slice(0, 2), true); return ok(t.slice(2)); }
         case 'music/albums/album_tracks': return ok(['Hereinspaziert', 'Woodstock', 'Afrika'].map((n, i) => ({ ...mkTrack(700 + i, `EAV - ${n}`, 'EAV', '1000 Jahre EAV', 180 + i), track_number: i + 1 })));

@@ -19,6 +19,12 @@ werden (Titel und Künstler müssen passen), stehen unter „Nicht gefunden“.
 - Zu finden: am PC in der Seitenleiste („KI-Playlist“), am Handy unter „Suchen“ ganz oben und auf der
   Startseite bei den Knöpfen oben.
 - Optional fließt dein Geschmack (Lieblingskünstler und -richtungen, Ausgeblendetes) als Hinweis ein.
+- Anzahl: 15, 25, 40, 60 oder 100 Titel (seit 3.2.1). Home Assistant begrenzt die Länge einer Antwort von
+  Claude, deshalb fragt die App mehr als 40 Titel in mehreren Teilen an (60 Titel = 2 Anfragen,
+  100 Titel = 3 Anfragen). Das dauert länger und kostet entsprechend mehr.
+- Lange Listen (ab 16 Titeln) startet die App in Portionen: Die ersten Titel spielen sofort, der Rest wird
+  in den folgenden Sekunden an die Warteschlange angehängt. Dafür muss die App so lange geöffnet bleiben
+  (bei 100 neuen Titeln etwa eine Minute).
 - Jede Anfrage läuft über dein Anthropic-Konto und verbraucht dort etwas Guthaben.
 - Voraussetzung: In Home Assistant ist bei der Anthropic-Integration eine „KI-Aufgabe“ eingerichtet.
   Abspielen geht auch ohne direkten Draht zu Music Assistant, „Als Playlist speichern“ nicht.

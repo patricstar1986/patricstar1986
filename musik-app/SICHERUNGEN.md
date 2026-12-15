@@ -8,6 +8,7 @@ Commit-Kennung wieder herunterladen und einspielen.
 | 14.12.2026 | Musik-App 2.3.3, Windows-App 1.0.1 | `d78089c0f317099125672aa54e543580c4ee750b` | Stand vor dem Neubau 3.0 (Spotify-Stil) |
 | 14.12.2026 | Musik-App 3.0.0, Windows-App 1.0.1 | `945318394e5518b7b4d7a16735ffc06d759588b3` | Stand vor Schritt 2 (Personalisierung) |
 | 14.12.2026 | Musik-App 3.1.0, Windows-App 1.0.1 | `2a18f5828b7cd54de4d33c452c24661b23617e26` | Stand vor Schritt 3 (KI-Playlist) |
+| 15.12.2026 | Musik-App 3.2.0, Windows-App 1.0.1 | `f22694c5d8268d32aafee667fb562b237cd5e610` | Stand vor 3.2.1 (KI-Playlist mit bis zu 100 Titeln) |
 
 ## Einen gesicherten Stand wieder einspielen
 

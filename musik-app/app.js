@@ -2,12 +2,12 @@
 import {
   AuthError, loadAuth, saveAuth, normalizeUrl, servedByHomeAssistant, startLogin,
   finishLoginFromUrl, logout, HAConnection, F, supports, currentPosition, formatTime,
-} from './ha.js?v=3.2.0';
-import { LocalPlayer, defaultDeviceName } from './local.js?v=3.2.0';
-import { Ingress } from './ingress.js?v=3.2.0';
-import { MusicAssistantApi } from './ma.js?v=3.2.0';
+} from './ha.js?v=3.2.1';
+import { LocalPlayer, defaultDeviceName } from './local.js?v=3.2.1';
+import { Ingress } from './ingress.js?v=3.2.1';
+import { MusicAssistantApi } from './ma.js?v=3.2.1';
 
-const APP_VERSION = '3.2.0';
+const APP_VERSION = '3.2.1';
 const PAGE = 50;
 const SETTINGS_KEY = 'musikapp.settings';
 const GROUPING = 524288; // MediaPlayerEntityFeature.GROUPING
@@ -651,6 +651,9 @@ async function playMedia(item, extra = {}, label) {
   const data = { media_id: item.uri, ...extra };
   if (PLAYABLE_TYPES.has(item.media_type)) data.media_type = item.media_type;
   try {
+    // Wird gerade eine lange Liste angehängt (siehe maPlay): Hinzufügen wartet darauf, ein neuer Start beendet es
+    if (extra.enqueue === 'add') await S.playTail.get(playKey(p));
+    else if (extra.enqueue === 'replace' || (!extra.enqueue && item.media_type !== 'track')) newPlayRun(p);
     await S.conn.callService('music_assistant', 'play_media', data, { entity_id: p.entity_id });
     toast(label || `▶ ${item.name}`);
   } catch (e) {
@@ -1065,7 +1068,7 @@ async function openQueue() {
       icon('replace', 'small'), qinfo.crossfade ? 'Crossfade: an' : 'Crossfade: aus'),
     q && q.items ? el('button', {
       class: 'btn slim danger',
-      onclick: async () => { await svc('clear_playlist'); toast('Warteschlange geleert'); openQueue(); },
+      onclick: async () => { newPlayRun(p); await svc('clear_playlist'); toast('Warteschlange geleert'); openQueue(); },
     }, icon('trash', 'small'), 'Leeren') : null,
   ));
   if (autoplay.enabled !== null) {
@@ -1998,22 +2001,76 @@ const maOk = () => (ingress.possible ? ma.ensure().then(() => true, () => false)
 const queueIdOf = (p) => p?.attributes?.active_queue || '';
 
 /** Abspielen über Music Assistant (mehrere Titel, Startpunkt, Zufall); sonst über Home Assistant. */
+// Lange Titellisten gehen in Portionen an Music Assistant: Es löst bei einer Wiedergabe-Anfrage jeden
+// Titel einzeln beim Musikdienst auf (bei Apple Music höchstens vier Anfragen je Sekunde) und bricht
+// die Anfrage nach 60 Sekunden ab. 100 neue Titel auf einmal würden deshalb erst spät oder gar nicht
+// starten. So beginnt die Musik sofort, der Rest wird im Hintergrund angehängt.
+const PLAY_SPLIT_FROM = 16; // ab so vielen Titeln wird geteilt
+const PLAY_FIRST = 5;
+const PLAY_CHUNK = 20;
+const PLAY_TIMEOUT = 75_000; // länger als die Frist von Music Assistant, damit dessen Antwort zählt
+S.playRun = new Map(); // je Warteschlange ein Zähler: Ein neuer Start beendet das Anhängen der vorigen Liste
+S.playTail = new Map(); // je Warteschlange das gerade laufende Anhängen
+const playKey = (p) => queueIdOf(p) || p.entity_id;
+function newPlayRun(p) {
+  const key = playKey(p);
+  const run = (S.playRun.get(key) || 0) + 1;
+  S.playRun.set(key, run);
+  return run;
+}
+
+async function sendPlay(p, direct, list, { option, startItem = null, shuffle = null }) {
+  const media = list.length === 1 ? list[0] : list;
+  if (direct) {
+    const args = { queue_id: queueIdOf(p), media, option };
+    if (startItem != null) args.start_item = String(startItem);
+    if (shuffle != null) args.shuffle = shuffle;
+    await ma.send('player_queues/play_media', args, PLAY_TIMEOUT);
+  } else {
+    await S.conn.send({
+      type: 'call_service', domain: 'music_assistant', service: 'play_media',
+      service_data: { media_id: media, enqueue: option }, target: { entity_id: p.entity_id },
+    }, PLAY_TIMEOUT);
+  }
+}
+
+/** Rest einer langen Liste portionsweise anhängen; hört auf, sobald etwas anderes gestartet wird */
+async function appendRest(p, direct, key, run, rest) {
+  const current = () => (S.playRun.get(key) || 0) === run;
+  try {
+    for (let i = 0; i < rest.length && current(); i += PLAY_CHUNK) {
+      await sendPlay(p, direct, rest.slice(i, i + PLAY_CHUNK), { option: 'add' });
+    }
+  } catch (e) {
+    if (current()) toast('Nicht alle Titel konnten angehängt werden: ' + e.message, true);
+  }
+}
+
 async function maPlay(media, { option = 'play', startItem = null, shuffle = null, label = '' } = {}) {
   const p = currentPlayer();
   if (!p) { toast('Bitte zuerst ein Wiedergabegerät wählen.', true); openDevices(); return; }
-  const list = Array.isArray(media) ? media : [media];
-  const queueId = queueIdOf(p);
+  let list = Array.isArray(media) ? media : [media];
+  const key = playKey(p);
+  const keeps = option === 'add' || option === 'next'; // lässt die laufende Wiedergabe bestehen
   try {
-    if (queueId && await maOk()) {
-      const args = { queue_id: queueId, media: list.length === 1 ? list[0] : list, option };
-      if (startItem != null) args.start_item = String(startItem);
-      if (shuffle != null) args.shuffle = shuffle;
-      await ma.send('player_queues/play_media', args);
-    } else {
-      if (shuffle) await svc('shuffle_set', { shuffle: true });
-      await S.conn.callService('music_assistant', 'play_media', { media_id: list.length === 1 ? list[0] : list, enqueue: option }, { entity_id: p.entity_id });
+    // Hinzufügen wartet, bis eine eben gestartete lange Liste ganz angehängt ist (sonst gerät die Reihenfolge durcheinander)
+    if (option === 'add') await S.playTail.get(key);
+    const run = keeps ? (S.playRun.get(key) || 0) : newPlayRun(p);
+    const direct = !!(queueIdOf(p) && await maOk());
+    if (!direct && shuffle) await svc('shuffle_set', { shuffle: true });
+    const split = list.length >= PLAY_SPLIT_FROM && startItem == null && (option === 'replace' || option === 'add');
+    if (!split) {
+      await sendPlay(p, direct, list, { option, startItem, shuffle });
+      if (label) toast(label);
+      return;
     }
+    // Zufall gewünscht oder am Gerät eingeschaltet: vorab mischen, damit schon die ersten Titel zufällig sind
+    if (shuffle ?? p.attributes?.shuffle) list = shuffleArr([...list]);
+    await sendPlay(p, direct, list.slice(0, PLAY_FIRST), { option, shuffle });
     if (label) toast(label);
+    const tail = appendRest(p, direct, key, run, list.slice(PLAY_FIRST));
+    S.playTail.set(key, tail);
+    tail.then(() => { if (S.playTail.get(key) === tail) S.playTail.delete(key); });
   } catch (e) {
     toast('Abspielen fehlgeschlagen: ' + e.message, true);
   }
@@ -2210,7 +2267,8 @@ async function renderDetailMa(item) {
       return true;
     }
     let raw;
-    if (type === 'playlist') raw = await ma.send('music/playlists/playlist_tracks', ref);
+    // eine frisch gespeicherte große Playlist löst Music Assistant beim ersten Öffnen Titel für Titel auf
+    if (type === 'playlist') raw = await ma.send('music/playlists/playlist_tracks', ref, 90_000);
     else if (type === 'album') raw = await ma.send('music/albums/album_tracks', ref);
     else if (type === 'podcast') raw = await ma.send('music/podcasts/podcast_episodes', ref);
     else return false;
@@ -3079,7 +3137,7 @@ async function openParty() {
   if (!url) { body.replaceChildren(...partyHelp(true)); return; }
   const qrBox = el('div', { class: 'party-qr', role: 'img', 'aria-label': 'QR-Code für Gäste' });
   try {
-    const { default: qrcode } = await import('./vendor/qrcode.js?v=3.2.0');
+    const { default: qrcode } = await import('./vendor/qrcode.js?v=3.2.1');
     const qr = qrcode(0, 'M');
     qr.addData(url);
     qr.make();
@@ -3117,7 +3175,13 @@ const AI_EXAMPLES = [
   'Entspannter Jazz für einen Regentag',
   'Deutsche Songs zum Mitsingen',
 ];
-const AI_COUNTS = [15, 25, 40];
+const AI_COUNTS = [15, 25, 40, 60, 100];
+// Home Assistant begrenzt die Länge einer Antwort von Claude (Voreinstellung der Anthropic-Integration:
+// 3000 Tokens) und meldet einen Fehler, wenn sie nicht reicht. Deshalb fragt die App höchstens AI_CHUNK
+// Titel auf einmal an und holt größere Playlists in mehreren Teilen. Reicht es trotzdem nicht, werden
+// die Teile kleiner.
+const AI_CHUNK = 40;
+const AI_CHUNK_MIN = 10;
 S.ai = { prompt: '', count: 25, useTaste: true, result: null, busy: false, status: null, req: 0 };
 
 /** KI-Aufgabe in Home Assistant (bevorzugt die von Claude/Anthropic) */
@@ -3156,17 +3220,24 @@ function parseAiPlaylist(data) {
   return { name: '', tracks };
 }
 
-function aiInstructions(prompt, count, taste) {
+/** Auftrag an die KI; mit „have“ (schon vorgeschlagene Titel) als Fortsetzung einer großen Playlist */
+function aiInstructions(prompt, count, taste, have = []) {
+  const more = have.length > 0;
   const lines = [
     'Du stellst eine Musik-Playlist zusammen. Die Titel werden danach bei Musikdiensten wie Apple Music, Spotify oder YouTube Music gesucht.',
     `Wunsch der Person: „${prompt}“`,
-    `Anzahl: genau ${count} Titel.`,
+    more
+      ? `Die Playlist hat schon ${have.length} Titel (Liste unten). Ergänze genau ${count} weitere Titel, die zum Wunsch passen und die Playlist stimmig fortsetzen.`
+      : `Anzahl: genau ${count} Titel.`,
   ];
   if (taste) lines.push(taste);
+  lines.push(`Regeln: Nur real existierende, veröffentlichte Songs mit dem gebräuchlichen Originaltitel und dem Hauptkünstler. Keine Titel doppelt${more ? ', auch keinen der schon vorhandenen' : ''}. Höchstens drei Titel vom selben Künstler${more ? ' in der gesamten Playlist' : ''}, außer der Wunsch verlangt es ausdrücklich. Eine gute Reihenfolge zum Durchhören.`);
+  if (more) lines.push(`Schon vorhanden: ${have.map((t) => [t.artist, t.title].filter(Boolean).join(' – ')).join('; ')}`);
   lines.push(
-    'Regeln: Nur real existierende, veröffentlichte Songs mit dem gebräuchlichen Originaltitel und dem Hauptkünstler. Keine Titel doppelt. Höchstens drei Titel vom selben Künstler, außer der Wunsch verlangt es ausdrücklich. Eine gute Reihenfolge zum Durchhören.',
     'Antworte ausschließlich mit JSON ohne weiteren Text, genau in diesem Format:',
-    '{"name": "kurzer, passender Name der Playlist auf Deutsch", "tracks": [{"artist": "Künstler", "title": "Songtitel"}]}',
+    more
+      ? '{"tracks": [{"artist": "Künstler", "title": "Songtitel"}]}'
+      : '{"name": "kurzer, passender Name der Playlist auf Deutsch", "tracks": [{"artist": "Künstler", "title": "Songtitel"}]}',
   );
   return lines.join('\n');
 }
@@ -3224,12 +3295,78 @@ const aiTrackRow = (it, i) => ({
   subtitle: itemSubtitle(it),
 });
 
+const aiKey = (t) => `${normT(t.artist)}|${normT(t.title)}`;
+/** Die Antwort war länger, als Home Assistant bei der KI-Aufgabe erlaubt */
+const aiTooLong = (e) => e?.key === 'response_max_tokens' || /output token limit|max_tokens/i.test(e?.message || '');
+
+/**
+ * Titelvorschläge von Claude holen. Bis AI_CHUNK Titel in einer Anfrage, größere Playlists in mehreren
+ * Teilen (jeder Teil bekommt die bisherigen Titel mit, damit nichts doppelt kommt).
+ * Liefert null, wenn inzwischen eine neuere Anfrage läuft.
+ */
+async function aiSuggest(prompt, count, taste, entity, still, setStatus) {
+  const tracks = [];
+  const seen = new Set();
+  let name = '';
+  let note = '';
+  let cap = AI_CHUNK;
+  let left = Math.ceil(count / cap); // so viele Anfragen sind noch geplant
+  let part = 0;
+  while (left > 0 && tracks.length < count) {
+    const ask = Math.min(cap, Math.ceil((count - tracks.length) / left));
+    if (part + left > 1) setStatus(`Claude stellt die Playlist zusammen … Teil ${part + 1} von ${part + left}${tracks.length ? `, bisher ${tracks.length} Titel` : ''}`);
+    let plan;
+    try {
+      const r = await S.conn.send({
+        type: 'call_service', domain: 'ai_task', service: 'generate_data',
+        service_data: { task_name: 'Musik-App: KI-Playlist', instructions: aiInstructions(prompt, ask, taste, tracks), entity_id: entity },
+        return_response: true,
+      }, 150_000);
+      plan = parseAiPlaylist(r?.response?.data);
+    } catch (e) {
+      if (!still()) return null;
+      if (aiTooLong(e) && ask > AI_CHUNK_MIN) {
+        // denselben Teil mit weniger Titeln noch einmal anfragen
+        cap = Math.max(AI_CHUNK_MIN, Math.ceil(ask / 2));
+        left = Math.ceil((count - tracks.length) / cap);
+        continue;
+      }
+      const reason = aiTooLong(e)
+        ? 'Home Assistant schneidet die Antwort von Claude zu früh ab. Bitte dort unter Einstellungen → Geräte & Dienste → Anthropic bei der KI-Aufgabe die maximale Antwortlänge (Tokens) erhöhen.'
+        : e.message;
+      if (!tracks.length) throw new Error(reason);
+      note = `Claude hat nur ${tracks.length} von ${count} Titeln geliefert, weil eine Anfrage fehlgeschlagen ist: ${reason}`;
+      break;
+    }
+    if (!still()) return null;
+    part++;
+    left--;
+    if (!name) name = plan.name;
+    let added = 0;
+    for (const t of plan.tracks) {
+      if (tracks.length >= count + 5) break;
+      const k = aiKey(t);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      tracks.push(t);
+      added++;
+    }
+    if (!added) {
+      if (tracks.length) note = `Claude hat nur ${tracks.length} von ${count} Titeln vorgeschlagen.`;
+      break;
+    }
+  }
+  if (!tracks.length) throw new Error('Die Antwort der KI enthielt keine Titel.');
+  return { name, tracks, note };
+}
+
 async function runAi(item) {
   const prompt = S.ai.prompt.trim();
   if (!prompt) { toast('Bitte zuerst beschreiben, was du hören möchtest.', true); return; }
   const entity = aiEntity();
   if (!entity) { toast('In Home Assistant ist keine KI-Aufgabe eingerichtet.', true); return; }
   if (!S.configEntryId) { toast('Music Assistant wurde in Home Assistant nicht gefunden.', true); return; }
+  const count = S.ai.count;
   const req = ++S.ai.req;
   const still = () => req === S.ai.req;
   // Ansicht kann zwischendurch verlassen und wieder geöffnet werden: Elemente jedes Mal neu suchen
@@ -3239,21 +3376,15 @@ async function runAi(item) {
   try {
     setStatus('Claude stellt die Playlist zusammen … (das kann bis zu einer Minute dauern)');
     const taste = S.ai.useTaste ? await aiTasteHint() : '';
-    const r = await S.conn.send({
-      type: 'call_service', domain: 'ai_task', service: 'generate_data',
-      service_data: { task_name: 'Musik-App: KI-Playlist', instructions: aiInstructions(prompt, S.ai.count, taste), entity_id: entity },
-      return_response: true,
-    }, 150_000);
-    if (!still()) return;
-    const plan = parseAiPlaylist(r?.response?.data);
-    if (!plan.tracks.length) throw new Error('Die Antwort der KI enthielt keine Titel.');
-    const wanted = plan.tracks.slice(0, S.ai.count + 5);
+    const plan = await aiSuggest(prompt, count, taste, entity, still, setStatus);
+    if (!plan) return; // inzwischen wurde eine neue Anfrage gestartet
+    const wanted = plan.tracks;
     const found = new Array(wanted.length).fill(null);
     let done = 0;
     setStatus(`Suche die Titel bei deinen Musikdiensten … 0 von ${wanted.length}`);
     let next = 0;
     await Promise.all(Array.from({ length: 4 }, async () => {
-      while (next < wanted.length) {
+      while (next < wanted.length && still()) {
         const i = next++;
         try { found[i] = await findAiTrack(wanted[i]); } catch { found[i] = null; }
         done++;
@@ -3268,7 +3399,7 @@ async function runAi(item) {
       const it = found[i];
       if (it?.uri && !seen.has(it.uri)) { seen.add(it.uri); tracks.push(aiTrackRow(it, tracks.length)); } else if (!it) missing.push(s);
     });
-    S.ai.result = { prompt, name: plan.name || prompt.slice(0, 60), tracks, missing, total: wanted.length };
+    S.ai.result = { prompt, name: plan.name || prompt.slice(0, 60), tracks, missing, total: wanted.length, note: plan.note };
     S.ai.status = null;
     renderAiStatus();
     const box = $('#aiResult');
@@ -3307,6 +3438,7 @@ function renderAiResult(item, box) {
       el('h3', { class: 'section-title' }, res.name),
       el('span', { class: 'muted small' }, `${res.tracks.length} von ${res.total} vorgeschlagenen Titeln gefunden`)),
   ];
+  if (res.note) nodes.push(el('p', { class: 'hint ai-note' }, res.note));
   if (res.tracks.length) {
     nodes.push(el('div', { class: 'detail-actions ai-actions' },
       el('button', { class: 'play-fab', 'aria-label': 'KI-Playlist abspielen', onclick: () => maPlay(uris, { option: 'replace', label: `▶ ${res.name}` }) }, icon('play')),
@@ -3364,7 +3496,7 @@ function renderAi(item) {
         count,
         ingress.possible ? el('label', { class: 'check' }, taste, 'Meinen Geschmack berücksichtigen') : null,
         go),
-      el('p', { class: 'hint' }, `Läuft über „${entity}“ in Home Assistant, also über dein Anthropic-Konto. Jede Anfrage verbraucht dort etwas Guthaben.`),
+      el('p', { class: 'hint' }, `Läuft über „${entity}“ in Home Assistant, also über dein Anthropic-Konto. Jede Anfrage verbraucht dort etwas Guthaben. Mehr als ${AI_CHUNK} Titel fragt die App in mehreren Teilen an (100 Titel sind 3 Anfragen); das dauert länger und kostet entsprechend mehr.`),
       status)
       : el('div', { class: 'empty' },
         el('p', {}, 'In Home Assistant ist keine KI-Aufgabe (ai_task) eingerichtet.'),
