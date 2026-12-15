@@ -5,44 +5,29 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execSync } from 'node:child_process';
+import net from 'node:net';
+import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { startMock } from '../../tests/musik-app/mock-ha.mjs';
 
 const require = createRequire(import.meta.url);
-const { _electron: electron } = require('playwright');
+const { _electron: electron, chromium } = require('playwright');
 const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ELECTRON = require(path.join(APP_DIR, 'node_modules/electron'));
 const shotsIdx = process.argv.indexOf('--shots');
 const SHOTS = shotsIdx > 0 ? process.argv[shotsIdx + 1] : null;
 
 const mock = await startMock({ port: 0, quiet: true });
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'musik-win-test-'));
+const APP_URL = `${mock.url}/local/musik/index.html`;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let passed = 0;
 async function test(name, fn) {
   try { await fn(); passed++; console.log('  ok  ', name); }
   catch (e) { console.log('  FEHLER', name); console.log(e); process.exitCode = 1; }
 }
-// Start mit zweitem Versuch: Auf den Windows-Rechnern von GitHub hing ein Neustart einmal,
-// solange die vorige Instanz noch nicht ganz beendet war.
-// Unter Windows bleiben nach dem Schließen manchmal Electron-Prozesse kurz übrig. Die neue Instanz
-// sieht dann die „nur eine Instanz“-Sperre, beendet sich und hängt dabei unter dem Testwerkzeug.
-// Auf dem Test-Rechner läuft sonst kein Electron, deshalb alle übrigen Prozesse beenden.
-function killStrayElectron() {
-  if (process.platform !== 'win32') return;
-  try { execSync('taskkill /F /T /IM electron.exe', { stdio: 'ignore' }); } catch { /* keiner mehr da */ }
-}
-async function launch() {
-  const opts = { executablePath: require(path.join(APP_DIR, 'node_modules/electron')), args: [APP_DIR, '--no-sandbox', `--user-data-dir=${userData}`], timeout: 60000 };
-  try {
-    return await electron.launch(opts);
-  } catch (e) {
-    console.log('        Start hing, zweiter Versuch:', e.message.split('\n')[0]);
-    killStrayElectron();
-    await new Promise((r) => setTimeout(r, 3000));
-    return electron.launch(opts);
-  }
-}
+const launch = () => electron.launch({ executablePath: ELECTRON, args: [APP_DIR, '--no-sandbox', `--user-data-dir=${userData}`], timeout: 60000 });
 const waitCall = async (page, pred) => {
   for (let i = 0; i < 60; i++) { const c = [...mock.state.calls].reverse().find(pred); if (c) return c; await page.waitForTimeout(50); }
   throw new Error('Aufruf nicht gesehen');
@@ -50,13 +35,49 @@ const waitCall = async (page, pred) => {
 // Erst weiter, wenn der Prozess wirklich beendet ist: sonst trifft der nächste Start
 // unter Windows noch auf die „nur eine Instanz“-Sperre der alten.
 async function closeApp(a) {
-  let proc = null;
-  try { proc = a.process(); } catch { /* Start war fehlgeschlagen */ }
-  const exited = !proc || proc.exitCode !== null ? Promise.resolve() : new Promise((r) => proc.once('exit', r));
-  await a.close().catch(() => {});
-  await Promise.race([exited, new Promise((r) => setTimeout(r, 10000))]);
-  await new Promise((r) => setTimeout(r, 1500));
-  killStrayElectron();
+  if (!a) return;
+  const proc = a.process();
+  const exited = proc.exitCode !== null ? Promise.resolve() : new Promise((r) => proc.once('exit', r));
+  await a.close();
+  await Promise.race([exited, sleep(10000)]);
+  await sleep(1500);
+}
+
+// Start wie beim Anwender, also ohne Testwerkzeug; es verbindet sich erst, wenn die Seite geladen ist.
+// Grund: Ist das Testwerkzeug schon beim Start dabei, hält es den Service Worker der Musik-App an und
+// gibt ihn erst wieder frei, wenn die Seite geladen ist – die Seite lädt aber erst, wenn der Service
+// Worker läuft. Der Start blieb dann stehen (auf den Windows-Rechnern von GitHub fast immer).
+const freePort = () => new Promise((resolve, reject) => {
+  const s = net.createServer();
+  s.on('error', reject);
+  s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
+});
+async function startLikeUser() {
+  const port = await freePort();
+  const proc = spawn(ELECTRON, [APP_DIR, '--no-sandbox', `--user-data-dir=${userData}`, `--remote-debugging-port=${port}`], { stdio: 'ignore' });
+  let failed = null;
+  proc.on('error', (e) => { failed = e; });
+  let seen = 'Fernsteuer-Anschluss antwortet nicht';
+  for (const end = Date.now() + 60000; ;) {
+    if (failed) throw failed;
+    if (proc.exitCode !== null) throw new Error(`Die App hat sich beim Start beendet (Code ${proc.exitCode}).`);
+    if (Date.now() > end) { proc.kill(); throw new Error(`Die App hat nach 60 s keine Seite geladen (${seen}).`); }
+    await sleep(100);
+    try {
+      const pages = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).filter((t) => t.type === 'page');
+      seen = pages.map((t) => `${t.url || 'leere Seite'} „${t.title}“`).join(', ') || 'noch kein Fenster';
+      if (pages.some((t) => t.title)) break; // einen Titel gibt es erst, wenn eine Seite wirklich geladen ist
+    } catch { /* Anschluss noch nicht offen */ }
+  }
+  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+  return { proc, browser, page: browser.contexts()[0].pages()[0] };
+}
+async function stopLikeUser({ proc, browser, page }) {
+  const exited = proc.exitCode !== null ? Promise.resolve(true) : new Promise((r) => proc.once('exit', () => r(true)));
+  await page.close().catch(() => {}); // Fenster zu → die App beendet sich selbst
+  await browser.close().catch(() => {});
+  if (!await Promise.race([exited, sleep(10000).then(() => false)])) proc.kill();
+  await sleep(1500);
 }
 const clickMenu = (app, top, index) => app.evaluate(({ Menu }, [t, i]) => Menu.getApplicationMenu().items[t].submenu.items[i].click(), [top, index]);
 
@@ -86,7 +107,7 @@ await test('Richtige Adresse lädt die Musik-App aus Home Assistant', async () =
   await page.fill('#home', mock.url.replace('http://', '') + '/');   // ohne http:// und mit Schrägstrich eingegeben
   await page.fill('#remote', 'https://beispiel.ui.nabu.casa');
   await page.click('#save');
-  await page.waitForURL(`${mock.url}/local/musik/index.html`);
+  await page.waitForURL(APP_URL);
   await page.waitForSelector('#login:not([hidden])');
   await page.click('#loginBtn');
   await page.waitForSelector('#app:not([hidden])');
@@ -128,16 +149,22 @@ await test('Fremde Adressen werden nicht im Fenster geöffnet', async () => {
   await app.evaluate(({ shell }) => { shell.openExternal = async (url) => { globalThis.__extern = url; }; });
   await page.evaluate(() => { location.href = 'https://example.com/irgendwo'; });
   await page.waitForTimeout(600);
-  assert.equal(page.url(), `${mock.url}/local/musik/index.html`);
+  assert.equal(page.url(), APP_URL);
   assert.equal(await app.evaluate(() => globalThis.__extern), 'https://example.com/irgendwo');
 });
 
 await test('Nach Neustart direkt in der App, Anmeldung bleibt erhalten', async () => {
   await closeApp(app);
-  app = await launch();
-  page = await app.firstWindow();
-  await page.waitForURL(`${mock.url}/local/musik/index.html`);
-  await page.waitForSelector('#app:not([hidden])');
+  app = null;
+  const user = await startLikeUser();
+  try {
+    assert.equal(user.page.url(), APP_URL);
+    await user.page.waitForSelector('#app:not([hidden])');
+    assert.equal(await user.page.isHidden('#login'), true, 'keine erneute Anmeldung nötig');
+    console.log('        Service Worker steuert die Seite:', await user.page.evaluate(() => !!(navigator.serviceWorker && navigator.serviceWorker.controller)));
+  } finally {
+    await stopLikeUser(user);
+  }
 });
 
 await test('Home Assistant nicht erreichbar → Einrichtung mit Hinweis; Adressen ändern über das Menü', async () => {
@@ -151,7 +178,7 @@ await test('Home Assistant nicht erreichbar → Einrichtung mit Hinweis; Adresse
   assert.match(await page.textContent('#message'), /nicht erreichbar/);
   await page.fill('#home', mock.url);
   await page.click('#save');
-  await page.waitForURL(`${mock.url}/local/musik/index.html`);
+  await page.waitForURL(APP_URL);
   await clickMenu(app, 0, 0);
   await page.waitForURL(/setup\.html/);
   assert.equal(await page.inputValue('#home'), mock.url);
